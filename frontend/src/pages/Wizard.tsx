@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { BankForm, TanPrompt, type TestResult } from "../components/BankForm";
 import { useCsvImport, type ImportResult } from "../components/CsvImport";
+import { FintsGuideLink } from "../components/FintsGuide";
 import { Icon, Logo } from "../components/Icons";
 import { LangPicker } from "../components/LangPicker";
 import { celebrate } from "../components/Motion";
@@ -197,7 +198,9 @@ export default function Wizard({ status, onFinished }: { status: Status; onFinis
         </div>
         {fints ? (
           <>
-            <p className="sub">{t("wz.bank.sub")}</p>
+            <p className="sub">
+              {t("wz.bank.sub")} <FintsGuideLink />
+            </p>
             <BankForm connected={connected} onConnected={setConnected} onAccountsChange={(accounts) => setConnected((c) => c && { ...c, accounts })} />
           </>
         ) : (
