@@ -8,7 +8,7 @@ from .. import db, fx, i18n, netguard, regions, security, settings
 from ..categorize import engine
 from ..jobs import Job, UserFacingError
 from . import banks, csv_import, store
-from .fints_client import HISTORY_DAYS, FinTSSession, bank_info, public_account
+from .fints_client import HISTORY_DAYS, AccountReadError, FinTSSession, bank_info, public_account
 
 log = logging.getLogger("groschen.sync")
 
@@ -51,12 +51,12 @@ def test_connection(job: Job, bank_code: str, login: str, pin: str, product_id: 
                 job.step(1)
                 accounts = s.accounts()
                 balances = {}
-                for acc in accounts:
+                for n, acc in enumerate(accounts):
                     if acc["kind"] != "depot":
                         try:
-                            balances[acc["account_number"]] = s.balance(acc)
-                        except UserFacingError:
-                            balances[acc["account_number"]] = None
+                            balances[n] = s.balance(acc)
+                        except AccountReadError as err:
+                            log.info("No balance: %s", err)
                 state = s.state()
                 approved = getattr(s, "approved", False)
     except Exception:
@@ -84,9 +84,9 @@ def test_connection(job: Job, bank_code: str, login: str, pin: str, product_id: 
             connection_id = cur.lastrowid
         result = []
         remember_holder(conn, *(n for acc in accounts for n in acc.get("owners") or []))
-        for acc in accounts:
+        for n, acc in enumerate(accounts):
             account_id = store.upsert_account(conn, connection_id, acc)
-            bal = balances.get(acc["account_number"])
+            bal = balances.get(n)
             if bal:
                 store.set_balance(conn, account_id, bal[0], bal[1])
             name = conn.execute("SELECT name FROM accounts WHERE id = ?", (account_id,)).fetchone()[0]
@@ -131,6 +131,8 @@ def sync_connection(job: Job, connection_id: int, full: bool = False, step_offse
         accounts = db.rows(
             conn.execute("SELECT * FROM accounts WHERE connection_id = ? AND enabled = 1 AND manual = 0", (connection_id,))
         )
+        # Every account Groschen has (from any login or file), so a shared one isn't added twice.
+        known = db.rows(conn.execute("SELECT * FROM accounts"))
         since = _since(conn, c, full)
         info = banks.resolve(conn, c["bank_code"])
     bank = info["label"] if info["source"] == "known" else c["bank_name"]
@@ -138,6 +140,7 @@ def sync_connection(job: Job, connection_id: int, full: bool = False, step_offse
     state = security.decrypt_bytes(c["state_enc"])
     new_ids: list[int] = []
     counts = {"transactions": 0, "holdings": 0}
+    skipped: list[dict] = []
     approved = False
     try:
         with netguard.purpose(f"{bank} sync"):
@@ -147,27 +150,54 @@ def sync_connection(job: Job, connection_id: int, full: bool = False, step_offse
             ) as s:
                 job.resume()
                 job.step(step_offset + 1)
-                live = {(a.get("iban") or a["account_number"]): a for a in s.accounts()}
+                live = s.accounts()
                 with db.session() as conn:
-                    remember_holder(conn, *(n for a in live.values() for n in a.get("owners") or []))
+                    remember_holder(conn, *(n for a in live for n in a.get("owners") or []))
+                    # An account opened at the bank since the last sync comes in by itself.
+                    for remote in live:
+                        if not any(_same_account(acc, remote) for acc in known):
+                            new_id = store.upsert_account(conn, connection_id, remote)
+                            row = db.one(conn.execute("SELECT * FROM accounts WHERE id = ?", (new_id,)))
+                            known.append(row)
+                            if row["enabled"] and not row["manual"] and row["connection_id"] == connection_id:
+                                accounts.append(row)
                 for acc in accounts:
-                    remote = live.get(acc["iban"] or acc["account_number"])
+                    remote = next((r for r in live if _same_account(acc, r)), None)
                     if not remote:
                         continue
-                    if acc["kind"] == "depot":
-                        holdings = s.holdings(remote)
-                        with db.session() as conn:
-                            store.save_holdings(conn, acc["id"], holdings)
-                        counts["holdings"] += len(holdings)
+                    try:
+                        if acc["kind"] == "depot":
+                            holdings = s.holdings(remote)
+                            with db.session() as conn:
+                                store.save_holdings(conn, acc["id"], holdings)
+                            counts["holdings"] += len(holdings)
+                            continue
+                        failed = None
+                        try:
+                            txs = s.transactions(remote, since)
+                        except AccountReadError as err:
+                            failed = err
+                        # The balance is worth having even when the statement failed.
+                        try:
+                            bal = s.balance(remote)
+                        except AccountReadError:
+                            bal = None
+                        if bal:
+                            with db.session() as conn:
+                                store.set_balance(conn, acc["id"], bal[0], bal[1])
+                        if failed:
+                            raise failed
+                    except AccountReadError as err:
+                        # One account the bank fails on (a Festgeld, a card, an odd statement) doesn't stop the others.
+                        log.warning("%s", err)
+                        skipped.append({"id": acc["id"], "name": acc["name"], "error": str(err)})
                         continue
-                    txs = s.transactions(remote, since)
-                    bal = s.balance(remote)
                     with db.session() as conn:
                         ids = store.insert_transactions(conn, acc["id"], txs, "fints")
                         new_ids.extend(ids)
-                        if bal:
-                            store.set_balance(conn, acc["id"], bal[0], bal[1])
                     counts["transactions"] += len(ids)
+                if accounts and len(skipped) == len(accounts):
+                    raise UserFacingError(skipped[0]["error"])
                 new_state = s.state()
                 approved = getattr(s, "approved", False)
     except UserFacingError as exc:
@@ -181,7 +211,18 @@ def sync_connection(job: Job, connection_id: int, full: bool = False, step_offse
         )
         if approved:
             _logged_in(conn, connection_id)
-    return {"new_ids": new_ids, **counts}
+    return {"new_ids": new_ids, **counts, "skipped": skipped}
+
+
+def _same_account(stored: dict, remote: dict) -> bool:
+    """A saved account and one the bank lists: by IBAN, else by account number and sub-account."""
+    if stored.get("iban") and remote.get("iban"):
+        return stored["iban"].replace(" ", "") == remote["iban"].replace(" ", "")
+    if stored.get("iban") or remote.get("iban"):
+        return False
+    return str(stored.get("account_number") or "") == str(remote.get("account_number") or "") and str(
+        stored.get("subaccount") or ""
+    ).lstrip("0") == str(remote.get("subaccount") or "").lstrip("0")
 
 
 def sync_all(job: Job, full: bool = False, first_run: bool = False) -> dict:
@@ -198,11 +239,12 @@ def sync_all(job: Job, full: bool = False, first_run: bool = False) -> dict:
         )
     else:
         job.add_steps("Connecting to the bank", "Fetching new transactions", "Categorizing")
-    totals = {"transactions": 0, "holdings": 0, "categorized": 0}
+    totals = {"transactions": 0, "holdings": 0, "categorized": 0, "skipped": []}
     for c in connections:
         r = sync_connection(job, c["id"], full=full)
         totals["transactions"] += r["transactions"]
         totals["holdings"] += r["holdings"]
+        totals["skipped"] += r.get("skipped", [])
     cat_step = 3 if first_run else 2
     if first_run:
         job.step(2)
@@ -324,8 +366,11 @@ def save_mapping(conn, raw: bytes, mapping: dict) -> dict:
     return clean
 
 
-def _parse_csv(conn, raw: bytes, filename: str | None, account_id: int | None, mapping: dict | None) -> dict:
-    """Read a bank file: by itself, else with the columns the user picked for this kind of file before."""
+def _parse_csv(conn, raw: bytes, filename: str | None, account_id: int | None, mapping: dict | None) -> list[dict]:
+    """Read a bank file: by itself, else with the columns the user picked for this kind of file before.
+
+    One entry per account in the file; most files hold one.
+    """
     home = fx.home(conn)
     default = home
     if account_id is not None:
@@ -333,57 +378,73 @@ def _parse_csv(conn, raw: bytes, filename: str | None, account_id: int | None, m
     month_first = regions.month_first(settings.get(conn, "country"))
     options = {"default_currency": default, "month_first": month_first}
     if mapping:
-        return csv_import.parse(raw, filename, mapping=save_mapping(conn, raw, mapping), **options)
+        return csv_import.parse_all(raw, filename, mapping=save_mapping(conn, raw, mapping), **options)
     try:
-        return csv_import.parse(raw, filename, **options)
+        return csv_import.parse_all(raw, filename, **options)
     except csv_import.NeedsMapping:
         saved = _saved_mapping(conn, raw)
         if not saved:
             raise
-        return csv_import.parse(raw, filename, mapping=saved, **options)
+        return csv_import.parse_all(raw, filename, mapping=saved, **options)
 
 
 def import_csv(
     job: Job, raw: bytes, account_id: int | None = None, filename: str | None = None, mapping: dict | None = None
 ) -> dict:
     with db.session() as conn:
-        parsed = _parse_csv(conn, raw, filename, account_id, mapping)
-        if account_id is None:
-            account_id = _csv_account(conn, parsed)
-            if account_id is not None and parsed["iban"]:
-                conn.execute(
-                    "UPDATE accounts SET iban = ? WHERE id = ? AND (iban IS NULL OR iban = '')", (parsed["iban"], account_id)
-                )
-        if parsed["holder"]:
-            remember_holder(conn, parsed["holder"])
-        if account_id is None:
-            kind = _csv_kind(parsed)
-            account_id = store.upsert_account(
-                conn,
-                None,
-                {
-                    "kind": kind,
-                    "name": parsed["account_name"] or _default_name(kind),
-                    "iban": parsed["iban"],
-                    "account_number": None,
-                    "bic": None,
-                    "blz": banks.blz_from(parsed["iban"] or ""),
-                    "currency": parsed["currency"],
-                },
-            )
-        rows, skipped = store.filter_csv_overlap(conn, account_id, parsed["rows"])
-        new_ids = store.insert_transactions(conn, account_id, rows, "csv")
-        has_sync, known_date = conn.execute(
-            "SELECT connection_id, balance_date FROM accounts WHERE id = ?", (account_id,)
-        ).fetchone()
-        latest = max((r["date"] for r in parsed["rows"]), default=dt.date.today().isoformat())
-        # An older export doesn't overwrite a newer balance.
-        if parsed["balance"] is not None and not has_sync and (not known_date or latest >= known_date[:10]):
-            store.set_balance(conn, account_id, parsed["balance"], latest)
-        engine.categorize(conn, f"id IN ({','.join(str(i) for i in new_ids) or 'NULL'})")
-        dates = [r["date"] for r in rows]
-        name = conn.execute("SELECT name FROM accounts WHERE id = ?", (account_id,)).fetchone()[0]
+        parts = _parse_csv(conn, raw, filename, account_id, mapping)
+        results = [_import_part(conn, parsed, account_id if len(parts) == 1 else None) for parsed in parts]
     fx.after_change()
+    first = [r["first"] for r in results if r["first"]]
+    last = [r["last"] for r in results if r["last"]]
+    return {
+        # One file with several accounts (comdirect exports all of them at once) names them all.
+        "account_id": results[0]["account_id"],
+        "account_name": ", ".join(dict.fromkeys(r["account_name"] for r in results)),
+        "accounts": results,
+        "imported": sum(r["imported"] for r in results),
+        "skipped": sum(r["skipped"] for r in results),
+        "first": min(first) if first else None,
+        "last": max(last) if last else None,
+    }
+
+
+def _import_part(conn, parsed: dict, account_id: int | None) -> dict:
+    if account_id is None:
+        account_id = _csv_account(conn, parsed)
+        if account_id is not None and parsed["iban"]:
+            conn.execute(
+                "UPDATE accounts SET iban = ? WHERE id = ? AND (iban IS NULL OR iban = '')", (parsed["iban"], account_id)
+            )
+    if parsed["holder"]:
+        remember_holder(conn, parsed["holder"])
+    if account_id is None:
+        kind = _csv_kind(parsed)
+        account_id = store.upsert_account(
+            conn,
+            None,
+            {
+                "kind": kind,
+                "name": parsed["account_name"] or _default_name(kind),
+                "iban": parsed["iban"],
+                "account_number": None,
+                "bic": None,
+                "blz": banks.blz_from(parsed["iban"] or ""),
+                "currency": parsed["currency"],
+            },
+        )
+    rows, skipped = store.filter_csv_overlap(conn, account_id, parsed["rows"])
+    new_ids = store.insert_transactions(conn, account_id, rows, "csv")
+    has_sync, known_date = conn.execute(
+        "SELECT connection_id, balance_date FROM accounts WHERE id = ?", (account_id,)
+    ).fetchone()
+    latest = max((r["date"] for r in parsed["rows"]), default=dt.date.today().isoformat())
+    # An older export doesn't overwrite a newer balance.
+    if parsed["balance"] is not None and not has_sync and (not known_date or latest >= known_date[:10]):
+        store.set_balance(conn, account_id, parsed["balance"], latest)
+    engine.categorize(conn, f"id IN ({','.join(str(i) for i in new_ids) or 'NULL'})")
+    dates = [r["date"] for r in rows]
+    name = conn.execute("SELECT name FROM accounts WHERE id = ?", (account_id,)).fetchone()[0]
     return {
         "account_id": account_id,
         "account_name": name,

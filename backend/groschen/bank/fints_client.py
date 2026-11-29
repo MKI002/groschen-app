@@ -79,19 +79,63 @@ def _to_float(value) -> float:
     return float(value)
 
 
+# python-fints' MT940 reader puts the ?31 field, the other side's IBAN (or old account number), in front
+# of the name: "DE89370400440532013000Stadtwerke Musterstadt".
+_LEADING_IBAN = re.compile(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}")
+_LEADING_NUMBER = re.compile(r"(\d{8,12})\s?(?=[^\W\d_])")
+
+
+def _valid_iban(iban: str) -> bool:
+    return int("".join(str(int(c, 36)) for c in iban[4:] + iban[:4])) % 97 == 1
+
+
+def split_account(name: str, iban: str | None) -> tuple[str | None, str | None]:
+    """The name and the IBAN, when the bank's account field ended up in front of the name."""
+    text = name.strip()
+    m = _LEADING_IBAN.match(text)
+    if m:
+        # IBANs come in one piece and the name may follow in capitals: the check number says where it ends.
+        for end in range(len(m.group(0)), 14, -1):
+            if _valid_iban(text[:end]):
+                return text[end:].strip() or None, iban or text[:end]
+    m = _LEADING_NUMBER.match(text)
+    if m:
+        return text[m.end() :].strip(), iban
+    return text, iban
+
+
+def _camt_party(data: dict, credit: bool) -> str | None:
+    """camt.052.001.02 names the other side without the Party level that python-fints looks for."""
+    side = "Debtor" if credit else "Creditor"
+    for key in (
+        f"EntryDetails.TransactionDetails.RelatedParties.{side}.Name",
+        f"EntryDetails.TransactionDetails.RelatedParties.Ultimate{side}.Name",
+    ):
+        if data.get(key):
+            return data[key]
+    return None
+
+
 def map_transaction(data: dict) -> dict:
     amount = data.get("amount")
     currency = getattr(amount, "currency", None) or data.get("currency") or "EUR"
     booking = data.get("entry_date") or data.get("date")
+    value = round(_to_float(amount), 2)
+    name = (data.get("applicant_name") or "").strip() or (_camt_party(data, value >= 0) or "").strip()
+    iban = (data.get("applicant_iban") or "").replace(" ", "").strip() or None
+    if name:
+        name, iban = split_account(name, iban)
+    name = name or ""
+    text = data.get("posting_text") or data.get("AdditionalEntryInformation") or ""
     return {
         "date": _to_date(booking),
         "value_date": _to_date(data.get("date")),
-        "amount": round(_to_float(amount), 2),
+        "amount": value,
         "currency": currency,
-        "counterparty": (data.get("applicant_name") or "").strip() or None,
-        "counterparty_iban": (data.get("applicant_iban") or "").strip() or None,
+        "counterparty": name or None,
+        "counterparty_iban": iban,
         "purpose": (data.get("purpose") or "").strip() or None,
-        "booking_text": (data.get("posting_text") or "").strip() or None,
+        "booking_text": text.strip() or None,
     }
 
 
@@ -275,15 +319,63 @@ class FinTSSession:
         except Exception as exc:
             raise _explain(exc, self.bank) from exc
 
+    def _read(self, account: dict, fn, *args):
+        """A job for one account. When the bank fails on it, the error is the account's, not the login's."""
+        try:
+            return self._resolve(fn(*args))
+        except UserFacingError:
+            raise
+        except Exception as exc:
+            err = _explain(exc, self.bank)
+            if _fatal(exc):
+                raise err from exc
+            raise AccountReadError(f"{account.get('name') or 'An account'}: {err}") from exc
+
     def accounts(self) -> list[dict]:
-        """All accounts, including the depot (which has no IBAN and is missing from the SEPA list)."""
+        """All accounts: the SEPA list, plus the depots and credit cards the bank lists without an IBAN.
+
+        The bank sends two lists: the SEPA accounts (with IBAN) and its account data (UPD), which has
+        the type, product name, owners and the jobs allowed for each account. Several accounts can
+        share one account number and differ only in the sub-account (Deutsche Bank, Postbank), and
+        some banks leave the IBAN out of the UPD, so they are matched by IBAN, then by number and
+        sub-account, then by number alone where that is unambiguous.
+        """
         sepa = self._call(self.client.get_sepa_accounts) or []
         info = self.client.get_information()
-        upd = info.get("accounts", [])
+        upd = list(info.get("accounts", []))
         out = []
-        seen_numbers = set()
+        used: set[int] = set()
+
+        def key(number, sub) -> tuple[str, str]:
+            return str(number or "").lstrip("0"), str(sub or "").lstrip("0")
+
+        def meta_for(acc) -> dict:
+            tries = [
+                lambda u: acc.iban and _iban(u.get("iban")) == _iban(acc.iban),
+                lambda u: (
+                    not u.get("iban")
+                    and key(u.get("account_number"), u.get("subaccount_number")) == key(acc.accountnumber, acc.subaccount)
+                ),
+            ]
+            for test in tries:
+                for n, u in enumerate(upd):
+                    if n not in used and test(u):
+                        used.add(n)
+                        return u
+            same = [
+                n
+                for n, u in enumerate(upd)
+                if n not in used
+                and not u.get("iban")
+                and key(u.get("account_number"), None)[0] == key(acc.accountnumber, None)[0]
+            ]
+            if len(same) == 1:
+                used.add(same[0])
+                return upd[same[0]]
+            return {}
+
         for acc in sepa:
-            meta = next((u for u in upd if u.get("iban") == acc.iban or u.get("account_number") == acc.accountnumber), {})
+            meta = meta_for(acc)
             out.append(
                 {
                     "sepa": acc,
@@ -296,22 +388,33 @@ class FinTSSession:
                     "blz": acc.blz,
                     "currency": meta.get("currency") or "EUR",
                     "owners": [n.strip() for n in (meta.get("owner_name") or []) if n and n.strip()],
+                    "jobs": _jobs(meta),
                 }
             )
-            seen_numbers.add(acc.accountnumber)
         from fints.models import SEPAAccount
 
-        # A depot has no IBAN or BIC of its own: the bank's BIC comes from its other accounts.
+        # A depot or card has no IBAN or BIC of its own: the bank's BIC comes from its other accounts.
         bic = self.info.get("bic") or next((a.bic for a in sepa if a.bic), None)
-        for u in upd:
+        for n, u in enumerate(upd):
             number = u.get("account_number")
-            if not number or number in seen_numbers:
+            if n in used or not number:
                 continue
             kind = account_kind(u.get("type"), u.get("product_name"))
-            if kind != "depot":
+            jobs = _jobs(u)
+            if kind == "depot":
+                if jobs is not None and "holdings" not in jobs:
+                    continue
+            elif kind == "credit_card":
+                # Most banks keep cards to their own job (DKB, Sparkasse statements); only the standard ones help.
+                if not jobs or not jobs & {"balance", "transactions"}:
+                    log.info(
+                        "%s: %s can't be read over FinTS; import its CSV export instead.", self.bank, u.get("product_name")
+                    )
+                    continue
+            else:
                 continue
             sepa_like = SEPAAccount(
-                iban=None,
+                iban=_iban(u.get("iban")) or None,
                 bic=bic,
                 accountnumber=number,
                 subaccount=u.get("subaccount_number"),
@@ -320,27 +423,32 @@ class FinTSSession:
             out.append(
                 {
                     "sepa": sepa_like,
-                    "kind": "depot",
-                    "name": u.get("product_name") or "Depot",
-                    "iban": None,
+                    "kind": kind,
+                    "name": u.get("product_name") or ("Depot" if kind == "depot" else "Credit card"),
+                    "iban": sepa_like.iban,
                     "account_number": number,
                     "subaccount": u.get("subaccount_number"),
                     "bic": bic,
                     "blz": self.bank_code,
                     "currency": u.get("currency") or "EUR",
+                    "owners": [n.strip() for n in (u.get("owner_name") or []) if n and n.strip()],
+                    "jobs": jobs,
                 }
             )
-            seen_numbers.add(number)
         return out
 
     def balance(self, account: dict) -> tuple[float, str] | None:
-        bal = self._call(self.client.get_balance, account["sepa"])
+        if not _allowed(account, "balance"):
+            return None
+        bal = self._read(account, self.client.get_balance, account["sepa"])
         if bal is None:
             return None
         return round(_to_float(bal.amount), 2), _to_date(bal.date) or dt.date.today().isoformat()
 
     def transactions(self, account: dict, since: dt.date) -> list[dict]:
-        raw = self._call(self.client.get_transactions, account["sepa"], since, dt.date.today()) or []
+        if not _allowed(account, "transactions"):
+            return []
+        raw = self._read(account, self.client.get_transactions, account["sepa"], since, dt.date.today()) or []
         out = []
         for t in raw:
             data = getattr(t, "data", t)
@@ -350,9 +458,50 @@ class FinTSSession:
         return out
 
     def holdings(self, account: dict) -> list[dict]:
-        raw = self._call(self.client.get_holdings, account["sepa"]) or []
+        if not _allowed(account, "holdings"):
+            return []
+        raw = self._read(account, self.client.get_holdings, account["sepa"]) or []
         return [map_holding(h) for h in raw if getattr(h, "ISIN", None)]
 
 
+class AccountReadError(UserFacingError):
+    """The bank couldn't deliver one account's data; the login and the other accounts are fine."""
+
+
+def _fatal(exc: Exception) -> bool:
+    """Errors about the login or the connection, which hit every account alike."""
+    name = type(exc).__name__
+    text = str(exc)
+    return name in ("FinTSClientPINError", "FinTSClientTemporaryAuthError", "FinTSConnectionError") or any(
+        s in text for s in ("Blocked by Groschen", "Max retries", "Connection", "timed out", "Name or service")
+    )
+
+
+def _iban(value) -> str:
+    return str(value or "").replace(" ", "").upper()
+
+
+# The jobs Groschen uses, by their FinTS names (python-fints' FinTSOperations).
+_JOBS = {
+    "GET_BALANCE": "balance",
+    "GET_TRANSACTIONS": "transactions",
+    "GET_TRANSACTIONS_XML": "transactions",
+    "GET_HOLDINGS": "holdings",
+}
+
+
+def _jobs(meta: dict) -> set[str] | None:
+    """What the bank allows for an account, from its UPD. None when the bank didn't say (then everything is tried)."""
+    ops = meta.get("supported_operations") or {}
+    if not any(ops.values()):
+        return None
+    return {_JOBS[getattr(op, "name", str(op))] for op, ok in ops.items() if ok and getattr(op, "name", str(op)) in _JOBS}
+
+
+def _allowed(account: dict, job: str) -> bool:
+    jobs = account.get("jobs")
+    return jobs is None or job in jobs
+
+
 def public_account(acc: dict) -> dict:
-    return {k: v for k, v in acc.items() if k != "sepa"}
+    return {k: v for k, v in acc.items() if k not in ("sepa", "jobs")}

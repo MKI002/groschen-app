@@ -18,24 +18,62 @@ def _name(text: str | None) -> str:
     return _norm(text)[:10]
 
 
+def _base(account_id: int, t: dict) -> str:
+    return "|".join(
+        [
+            str(account_id),
+            t["date"],
+            f"{float(t['amount']):.2f}",
+            _norm(t.get("counterparty"))[:40],
+            _norm(t.get("purpose"))[:80],
+        ]
+    )
+
+
+def _hash(base: str, n: int) -> str:
+    return hashlib.sha1(f"{base}#{n}".encode(), usedforsecurity=False).hexdigest()
+
+
 def fingerprints(account_id: int, txs: list[dict]) -> list[str]:
     """Stable ids for transactions. Identical rows on the same day get a running number."""
     seen: dict[str, int] = {}
     out = []
     for t in txs:
-        base = "|".join(
-            [
-                str(account_id),
-                t["date"],
-                f"{float(t['amount']):.2f}",
-                _norm(t.get("counterparty"))[:40],
-                _norm(t.get("purpose"))[:80],
-            ]
-        )
+        base = _base(account_id, t)
         n = seen.get(base, 0)
         seen[base] = n + 1
-        out.append(hashlib.sha1(f"{base}#{n}".encode(), usedforsecurity=False).hexdigest())
+        out.append(_hash(base, n))
     return out
+
+
+def split_synced_names(conn) -> int:
+    """Bank bookings saved with the other side's IBAN in front of the name ("DE89…Stadtwerke") get the
+    name and the IBAN apart, once. Their fingerprint follows, so the next sync doesn't add them again."""
+    from .fints_client import split_account
+
+    changed = 0
+    rows = db.rows(
+        conn.execute(
+            "SELECT id, account_id, date, amount, counterparty, counterparty_iban, purpose FROM transactions "
+            "WHERE source = 'fints' AND (counterparty GLOB '[A-Z][A-Z][0-9][0-9]*' "
+            "OR counterparty GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*')"
+        )
+    )
+    for r in rows:
+        name, iban = split_account(r["counterparty"], r["counterparty_iban"])
+        if name == r["counterparty"] and iban == r["counterparty_iban"]:
+            continue
+        base = _base(r["account_id"], {**r, "counterparty": name})
+        n = 0
+        taken = "SELECT 1 FROM transactions WHERE account_id = ? AND fingerprint = ? AND id != ?"
+        while conn.execute(taken, (r["account_id"], _hash(base, n), r["id"])).fetchone():
+            n += 1
+        conn.execute(
+            "UPDATE transactions SET counterparty = ?, counterparty_iban = ?, fingerprint = ? WHERE id = ?",
+            (name, iban, _hash(base, n), r["id"]),
+        )
+        changed += 1
+    return changed
 
 
 def upsert_account(conn, connection_id: int | None, acc: dict) -> int:
@@ -43,12 +81,19 @@ def upsert_account(conn, connection_id: int | None, acc: dict) -> int:
     if acc.get("iban"):
         existing = db.one(conn.execute("SELECT id FROM accounts WHERE iban = ?", (acc["iban"],)))
     if not existing and acc.get("account_number"):
-        existing = db.one(
+        # Accounts under one number differ by the sub-account (Deutsche Bank: Giro 00, savings 01, depot 50).
+        # With an IBAN on both sides the IBAN decides, above.
+        for row in db.rows(
             conn.execute(
-                "SELECT id FROM accounts WHERE account_number = ? AND COALESCE(blz, '') = COALESCE(?, '')",
+                "SELECT id, iban, subaccount FROM accounts WHERE account_number = ? AND COALESCE(blz, '') = COALESCE(?, '')",
                 (acc["account_number"], acc.get("blz")),
             )
-        )
+        ):
+            if row["iban"] and acc.get("iban"):
+                continue
+            if (row["subaccount"] or "").lstrip("0") == (acc.get("subaccount") or "").lstrip("0"):
+                existing = row
+                break
     if existing:
         conn.execute(
             "UPDATE accounts SET connection_id = COALESCE(?, connection_id), kind = ?, iban = COALESCE(?, iban), "
