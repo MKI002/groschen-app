@@ -1,203 +1,165 @@
 <p align="center">
-  <img src="frontend/public/icon.png" width="88" alt="Groschen logo">
-</p>
-
-<h1 align="center">Groschen</h1>
-
-<p align="center">
-  <b>A private, self-hosted finance dashboard, wherever you live.</b><br>
-  Runs as one Docker container on your own server, sorts your money by itself with a small
-  built-in AI model, and talks to nobody on the internet except your bank.
+  <a href="https://mki002.github.io/groschen-app/">
+    <img src="docs/readme/hero.png" width="100%" alt="Groschen. Know what's left until payday. Self-hosted finance that sorts itself and talks to no one but your bank.">
+  </a>
 </p>
 
 <p align="center">
-  <a href="https://mki002.github.io/groschen-app/"><b>▶ Try the live demo</b></a><br>
-  <sub>The real app in your browser, with made-up data. Nothing to install.</sub>
+  <a href="https://mki002.github.io/groschen-app/"><b>Try the live demo</b></a>
+  &nbsp;·&nbsp; <a href="#install">Install</a>
+  &nbsp;·&nbsp; <a href="#on-your-phone">Android app</a>
+  &nbsp;·&nbsp; <a href="#what-leaves-your-server">Privacy</a>
+  &nbsp;·&nbsp; <a href="docs/banks.md">Banks</a>
 </p>
+
+**Groschen** is a finance app you run yourself. It fetches your transactions from your bank,
+works out what each one was, and answers the question most money apps leave to you and a
+calculator: how much is really left until the next salary.
+
+It is one Docker container. There is no cloud account, no subscription and no telemetry. The
+sorting is done by a small language model that ships inside the image and runs on your CPU.
+
+<sub>The name: a Groschen was Germany's ten-pfennig coin. Small change, counted properly.</sub>
 
 <p align="center">
-  <a href="#install">Install</a> ·
-  <a href="#try-it-with-demo-data">Try the demo</a> ·
-  <a href="#whats-inside">Features</a> ·
-  <a href="#privacy-and-network">Privacy</a> ·
-  <a href="#development">Development</a>
+  <img src="docs/readme/tour.gif" width="100%" alt="A walk through Groschen: the start screen, the overview, the flow of the money, transactions, fixed costs as an orbit, the depot, and amounts being hidden.">
 </p>
 
-![Overview: money free until payday, hints and where the money went](docs/screenshots/overview.png)
+<sub>Sixteen seconds of the real app. Every person, employer and amount on this page is made up; it is the same sample data the <a href="https://mki002.github.io/groschen-app/">live demo</a> runs on.</sub>
 
-<sub>All screenshots show the built-in demo data. The person, employer and amounts are invented.</sub>
+## What's left until payday
 
-## Highlights
+The first number you see is the one you opened the app for. Groschen knows when your salary
+lands and which fixed costs are still due before the next one, so rent and subscriptions are
+already taken out of it. Below it runs a strip of days from the last payday to the next, with
+every charge that is still to come.
 
-- **Your data stays home.** SQLite in your appdata folder, no cloud account, no analytics, no
-  web fonts. A network guard inside the app blocks every host except your bank.
-- **Sorts itself.** About 10,000 known shops and services from Germany, the rest of Europe and the US, plus a small multilingual model on the CPU.
-  It learns from every correction, spots own transfers, refunds and savings plans on its own.
-- **Knows your month.** What is free until payday, which fixed costs are still to come, and which
-  subscriptions got pricier, stopped or came back.
-- **Depot without the noise.** Real gain and loss without counting the money you paid in,
-  zoomable charts, a projection with 800 simulated futures.
-- **Everything in the browser.** Setup wizard, bank connection, backups, passkeys: no config files.
-- **A native Android app.** Overview, transactions, spending and depot on the phone, opened with
-  your fingerprint. [More below](#android-app).
-  English and German, with numbers, dates and money written the way your country writes them.
-- **Any country, any currency.** Pick where you live and your home currency on first start. Money
-  in other currencies is converted with the European Central Bank's daily reference rates (off
-  until you switch it on), and the original amount stays visible. Any bank's CSV export imports:
-  Groschen asks once which column is which.
+Under that sit the few things worth a look: a subscription that got pricier, a month that ran
+hot, guesses Groschen would like you to confirm. Everyday shopping stays out of it.
 
-## Screenshots
+![The Overview: 5,170.65 € available until payday, 28 days to go, 14 payments still to come, and three hints worth a look](docs/readme/payday.png)
 
-| | |
-| --- | --- |
-| ![Transactions](docs/screenshots/transactions.png) | ![Spending](docs/screenshots/spending.png) |
-| **Transactions** with search, filters and a one-click review queue | **Spending** by group and category, and a year in days |
-| ![Fixed costs](docs/screenshots/recurring.png) | ![Investments](docs/screenshots/investments.png) |
-| **Fixed costs** that notice price changes, cancellations and comebacks | **Depot** value with monthly gain and loss, pay-ins left out |
+## It sorts itself
+
+Your bank writes `VISA MCDONALDS 01234`. Groschen writes McDonald's, Restaurants & cafés, with
+the logo next to it.
+
+Three things do that work, in this order: your own corrections and rules, a built-in list of
+about 10,000 shops and services from Germany, the rest of Europe and the US, and a small
+multilingual model for whatever is left. Every correction teaches it, and similar transactions
+follow along. What it isn't sure about goes to a review queue where one click accepts the guess.
+
+It also knows what isn't spending. Money moved to your own savings account or broker counts as
+saved or invested. A refund cancels out the purchase it belongs to. A transfer between two of
+your own accounts is one grey line, not an expense and an income.
+
+![Transactions with brand logos, readable merchant names and a category on every line](docs/readme/transactions.png)
+
+About 3,250 brands show their logo, all of them built into the image. For the rest you can drop
+in your own picture and Groschen crops and colours it to match.
+
+## Where the money went
+
+A whole period in one picture: what came in on the left, what became of it on the right. Follow
+a band with the pointer, click it for the transactions behind it.
+
+![Income flowing into what was invested, put aside and spent, category by category](docs/readme/flow.png)
+
+The same months also come as a timeline, and as a year of days where every square is one day of
+spending.
+
+![A year in days: one square per day, from grey for nothing to glowing yellow for the priciest](docs/readme/year.png)
+
+## Fixed costs that keep themselves up to date
+
+Nobody types a subscription in here. Groschen finds the recurring payments in your history and
+then keeps an eye on them. It says so when one gets more expensive, stops, starts, or comes back
+after a pause, and what that does to your year.
+
+![What changed: a new subscription, one that came back after a pause, one that stopped, one that got more expensive](docs/readme/changes.png)
+
+The same costs as an orbit, where each payment circles toward the day it is due, or as a plain
+calendar.
 
 <p align="center">
-  <img src="docs/screenshots/phone.png" width="300" alt="Groschen on a phone">
+  <img src="docs/readme/orbit.png" width="49%" alt="Fixed costs as an orbit, one ring per rhythm">
+  <img src="docs/readme/calendar.png" width="49%" alt="Fixed costs on a month calendar">
 </p>
 
-## Contents
+## A depot without the flattering maths
 
-- [What's inside](#whats-inside)
-- [Privacy and network](#privacy-and-network)
-- [Banks: what to know](#banks-what-to-know)
-- [Install](#install)
-- [Updates](#updates)
-- [Android app](#android-app)
-- [Try it with demo data](#try-it-with-demo-data)
-- [Development](#development)
+Most portfolio charts go up because you keep paying in. Groschen leaves your pay-ins out unless
+you ask for them, so the line shows what the market did and the bars show what each month earned
+or lost.
 
-## What's inside
+![Depot value over ten months with the gain or loss of each month underneath](docs/readme/depot.png)
 
-- **Setup wizard** on first start: your login, where you live (home currency, number and date
-  format), the bank connection, CSV import of older history,
-  categorizer and schedule, first sync.
-- **Overview**: what is free to spend until payday, with every charge still to come on a line to
-  payday, a few hints worth a look, and where the money went (as a flow, a timeline or by month).
-- **Transactions** (search, filters and a review queue where one click accepts a guess),
-  **spending** by group and category with every day of the year, **fixed costs** (as a list, a
-  calendar or an orbit), **net worth** and your own **groups** (a car, a flat you rent out).
-  In English or German.
-- **Brand logos**: about 3,250 shops and services show their logo on their own colour (from
-  [Simple Icons](https://simpleicons.org), public domain, built into the image). Click a
-  merchant's logo in its details to pick another one, keep just the letter, or add your own
-  picture: click, drag it in (also from a website) or paste a copied image. Groschen sizes it like
-  the built-in logos, fills the space around it in its edge colour (or one you pick), and offers a
-  one-coloured logo on white the other way round, white on its own colour. Brand names and logos
-  belong to their owners; see
-  [the notice](frontend/src/data/logos/NOTICE.md).
-- **Fixed costs that keep themselves up to date**: Groschen notices when a subscription gets more
-  expensive or cheaper, stops, starts, or comes back after a pause, and says so on the Overview.
-- **Savings plans found on their own**: ETF savings plans, Kleingeld Plus and standing orders to
-  the savings account show up under Net worth with every payment, no setup needed.
-- **Less sorting by hand**: money moved to your own name (the Extra-Konto, a broker, an account at
-  another bank) counts as moved, saved or invested, not spent; a refund cancels out the purchase it
-  belongs to; payees get readable names ("VISA MCDONALDS 01234" becomes McDonald's, PayPal shows
-  the shop behind it). Money moved between your own accounts shows in grey without a sign, both
-  sides as one row ("Girokonto → Extra-Konto"), and a day's round-ups (Kleingeld Plus and the like)
-  fold into one line you can open. Hints stay quiet about
-  everyday shopping, and new merchant knowledge sorts existing bookings again after an update
-  (never the ones you sorted).
-- **Depot**: value against money paid in, with what each month (week, day) earned or lost in euros
-  without counting the money paid in. Everything on the page follows the chosen period, and the
-  charts zoom: drag across them, Ctrl + mouse wheel, or two fingers on a phone; the browser keeps
-  the view. Behind tabs the rest: money-weighted and time-weighted return, volatility, Sharpe ratio
-  against your Extra-Konto rate, drawdown, a monthly-returns heatmap, a projection with 800
-  simulated futures, and a page for every ETF. Also the tax-free allowance (Sparerpauschbetrag).
-- **One dark design**, calm and formal with small animations. The Animations setting (full, calm,
-  off) and the system's reduced-motion switch tone it down.
-- **Categorizer**: your own choices and rules first, then about 10,000 known shops and services (Germany, Europe, US), then a
-  small multilingual sentence model (MiniLM, int8, about 120 MB) on the CPU. It learns from every
-  correction. Uncertain guesses go to "Needs review". It uses about 300 MB of memory for a few
-  seconds after a sync and then unloads.
-- **Nightly backups** into the data folder and a CSV export.
+Behind the tabs: money-weighted and time-weighted return, drawdown, a heatmap of monthly returns
+and a page for every ETF. The forecast runs 800 simulated futures in your browser and tells you
+how many of them end below what you paid in. Savings plans are found from your transactions, with
+nothing to set up.
 
-## Privacy and network
+<p align="center">
+  <img src="docs/readme/forecast.png" width="49%" alt="Forecast: where the depot could be in ten years, with a bad and a good case">
+  <img src="docs/readme/plans.png" width="49%" alt="Savings plans Groschen found by itself, with every payment as a coin">
+</p>
 
-- The only outgoing connections are to the FinTS servers of the banks you connected (for ING
-  `fints.ing.de`), plus `www.justetf.com` once you switch on Online ETF prices and
-  `data-api.ecb.europa.eu` (the ECB's public reference rates, no account) once you switch on
-  Exchange rates. A guard inside the app refuses every other address, and
-  **Settings → Export & privacy** shows a log of every connection it made.
-- No update checks, analytics, web fonts or map tiles. Fonts, icons, brand logos and charts are built in.
-- One thing your browser (not the server) may load from outside: when you drag a logo in from
-  Google Images, the browser fetches that one picture from Google's own picture servers so it can
-  be cropped. The page's security policy allows those hosts for pictures only, and nothing else.
-- The bank PIN is stored encrypted. The key is `secret.key` in the data folder and is never
-  included in backups. The app password is stored as an Argon2 hash.
-- Nothing secret lives in this repository. The image is built by GitHub from the code alone.
-- Don't forward port 8420 on your router. For access from outside, use Tailscale or WireGuard.
+## Hide the numbers
 
-## Banks: what to know
+Someone looking over your shoulder, or you want to share your screen? The eye in the corner
+turns every amount into blurred nines with the right number of digits. The page keeps its shape
+and gives nothing away.
 
-**Outside Germany**, or at any bank without FinTS, export your transactions as CSV in your online
-banking and import them in the wizard or under **Settings → Bank & import**. Groschen reads the
-common layouts (Chase, Revolut and most others with a Date and an Amount column, in English,
-French, Dutch, Spanish and more), with any decimal mark and date order. For a file it doesn't know, it
-shows the first rows and asks once which column is the date and which the amount; the next file
-from that bank goes through by itself.
+<p align="center">
+  <img src="docs/readme/hide.gif" width="100%" alt="Clicking the eye blurs every amount on the page, clicking again brings them back">
+</p>
 
-Groschen talks to German banks over **FinTS** (also called HBCI), read-only, and imports their
-**CSV exports** for older history or for banks without FinTS. Pick your bank in the wizard or under
-**Settings → Bank & import** by name, Bankleitzahl or IBAN.
+## On your phone
 
-| Bank | FinTS | Approve in | CSV import |
-| --- | --- | --- | --- |
-| ING | built in | ING App (rarely asked) | Umsatzanzeige |
-| Sparkassen | Bankleitzahl plus the FinTS address, from the institute list or the Sparkasse's website | S-pushTAN | CSV-CAMT, CSV-MT940 |
-| Volksbanken, Raiffeisenbanken, Sparda-, PSD-, GLS Bank | built in (Atruvia), by Bankleitzahl | VR SecureGo plus | yes |
-| Deutsche Bank, norisbank | built in, by Bankleitzahl | photoTAN, BestSign | yes, with Soll and Haben columns |
-| Postbank | built in, by Bankleitzahl | BestSign | yes |
-| Commerzbank | built in, by Bankleitzahl | photoTAN | yes |
-| comdirect | built in | photoTAN push | yes |
-| DKB | built in | DKB App | old and new layout |
-| Consorsbank | built in | SecurePlus | yes |
-| HypoVereinsbank | built in | HVB app | generic |
-| N26, Trade Republic, Revolut, C24 | no FinTS at these banks | | CSV only |
+The web app fits a phone as it is. For Android there is also a native app, written in Kotlin
+and Jetpack Compose and not a web page in a frame. It opens with your fingerprint, syncs your
+bank, and updates itself from this repository's releases.
 
-Only ING has been used with a real account so far. The others follow each bank's published FinTS
-access and CSV layout; if one refuses, Settings shows what the bank said. Banks not in the table
-work too: type the Bankleitzahl and the FinTS address from the bank's website.
+![Transactions, the Overview and Investments on a phone](docs/readme/phones.png)
 
-- **FinTS product ID.** Every FinTS program needs a free product ID from the Deutsche
-  Kreditwirtschaft. Search for "FinTS Produktregistrierung" (the form is on hbci-zka.de), choose
-  private use and give "Groschen" as the product name. The ID arrives by email. Until then you can
-  import CSV files. One ID works for every bank.
-- **Institute list.** With the registration you can get the FinTS institute list, a CSV with every
-  bank's FinTS address. Import it under Settings → Bank & import, and a Sparkasse is found by its
-  Bankleitzahl alone. It stays on your server.
-- **Approvals and TANs.** Groschen picks the bank's app approval (pushTAN, SecureGo plus, BestSign,
-  photoTAN push) when the bank offers one, and waits up to three minutes for you to confirm. If a
-  bank wants a typed TAN (chipTAN, smsTAN, photoTAN picture), Groschen asks for it on the page
-  during a sync you start; a sync at night can't, and says so.
-- **Login every 90 days.** Banks ask you to log in or confirm a request at least once every 90
-  days (PSD2), otherwise FinTS access pauses. Groschen reminds you ahead of time. A sync you approve
-  in the app counts by itself; after a plain login press "I logged in to my bank" in Settings.
-- **History.** FinTS returns about 90 days. For older transactions, export CSV files in your online
-  banking and import them in the wizard or in Settings. Duplicates are skipped. The file finds its
-  account by itself (by the IBAN in the file or its name) and takes the balance from the file.
-- **Depot.** Holdings and prices come over FinTS where the bank offers it. Banks only send today's
-  prices, so Groschen records them at every sync. For older price history, import a file with one
-  line per day: `date;ISIN;price`.
+Open the [latest Android release](https://github.com/MKI002/groschen-app/releases?q=android&expanded=true)
+on your phone and tap the APK, then type your server's address. Android 11 or newer. How the
+fingerprint login and the updates work, and how to build it yourself, is in
+[`android/README.md`](android/README.md).
+
+## What leaves your server
+
+![Groschen on your server talks to your bank; justETF and the European Central Bank are off until you switch them on; everything else is refused](docs/readme/network.png)
+
+This is enforced, not promised. A guard inside the app sits in front of every name lookup and
+every connection the process makes, and refuses whatever is not on the list. Each connection it
+did make is in a log you can read under **Settings → Export & privacy**. Before an image is
+published, a self-test inside it confirms that the guard blocks the internet.
+
+- The bank PIN is stored encrypted. Its key lives in the data folder as `secret.key` and is
+  never part of a backup. The app password is an Argon2 hash.
+- No update checks, analytics, web fonts or map tiles. Fonts, icons, logos and charts are in
+  the image.
+- One thing your browser may load from outside, not the server: if you drag a logo in from
+  Google Images, the browser fetches that one picture so it can be cropped.
+- Nothing secret lives in this repository. GitHub builds the image from the code alone.
+- Don't forward port 8420 on your router. From outside, use Tailscale or WireGuard.
 
 ## Install
 
-Groschen is one Docker image, `ghcr.io/mki002/groschen-app:latest`, for 64-bit Intel/AMD
-servers. It needs a port and a data folder; everything else is set up in the web page.
-Any Docker host works: a Linux box, a Synology or QNAP NAS, Unraid, Portainer, TrueNAS.
+Groschen is one image, `ghcr.io/mki002/groschen-app:latest`, for 64-bit Intel and AMD machines.
+It needs a port and a data folder. Everything else is set up in the browser: the first start
+opens a wizard for your login, your country and currency, and your bank.
 
-### Docker Compose
+Any Docker host will do: a Linux box, a Synology or QNAP NAS, Unraid, Portainer, TrueNAS.
 
-Save [`docker-compose.yml`](docker-compose.yml) in a new folder and run:
+**Docker Compose.** Save [`docker-compose.yml`](docker-compose.yml) in a new folder and run:
 
 ```bash
 docker compose up -d
 ```
 
-### docker run
+**Or docker run:**
 
 ```bash
 docker run -d --name groschen --restart unless-stopped \
@@ -209,20 +171,22 @@ docker run -d --name groschen --restart unless-stopped \
   ghcr.io/mki002/groschen-app:latest
 ```
 
-Then open `http://your-server:8420` and the setup wizard takes it from there.
+Then open `http://your-server:8420`.
 
 | Setting | What it is | Default |
 | --- | --- | --- |
-| Port `8420` | The web page. Don't forward it on your router; use Tailscale or WireGuard from outside. | |
+| Port `8420` | The web page. | |
 | Volume `/data` | Database, the key that protects your bank PIN, and nightly backups. Back this up. | |
 | `TZ` | Time zone for the sync and backup schedule. | `Europe/Berlin` |
 | `PUID` / `PGID` | The user and group the app runs as. Use the owner of your data folder (`id -u`, `id -g`). | `99` / `100` |
 
 The container starts as root only long enough to take ownership of the data folder, then runs as
-`PUID:PGID`. The capability flags drop every other privilege and cap memory at 1 GB.
+`PUID:PGID`. The capability flags drop every other privilege and cap memory at 1 GB. In everyday
+use it sits well below that: the model takes about 300 MB for a few seconds after a sync and
+then unloads.
 
 <details>
-<summary>Unraid</summary>
+<summary><b>Unraid</b></summary>
 
 1. Copy [`unraid/groschen.xml`](unraid/groschen.xml) to
    `/boot/config/plugins/dockerMan/templates-user/my-Groschen.xml`, then **Docker → Add Container**
@@ -243,7 +207,7 @@ The container starts as root only long enough to take ownership of the data fold
 </details>
 
 <details>
-<summary>Build the image yourself</summary>
+<summary><b>Build the image yourself</b></summary>
 
 ```bash
 git clone https://github.com/MKI002/groschen-app.git && cd groschen-app
@@ -254,44 +218,15 @@ Then use `groschen:local` instead of the image name above.
 
 </details>
 
-## Updates
+<details>
+<summary><b>Look around first, without a bank</b></summary>
 
-Every change to `main` is tested and built by GitHub Actions (see [`.github/workflows/build.yml`](.github/workflows/build.yml)).
-The image only gets published if the tests pass and a self-test inside the finished image loads the
-model, categorizes sample texts and confirms the network guard blocks the internet.
+The quickest way is the [live demo](https://mki002.github.io/groschen-app/): the real web app in
+your browser on recorded sample data. Clicks work, changes are not kept, and no server or bank
+is involved.
 
-- Back up the data folder first.
-- Pull the new image and recreate the container: `docker compose pull && docker compose up -d`,
-  or **Check for updates** in Unraid, Portainer or similar. The database is upgraded on start.
-- Every build is also tagged with its date and commit, for example `2026.09.27-1a2b3c4`. To roll
-  back, use that tag instead of `latest`.
-- The app never updates itself. Base images, Python packages and GitHub Actions are pinned to
-  exact versions and hashes, and change only through a reviewed pull request.
-
-## Android app
-
-A native app for Android 11 and newer (Kotlin and Jetpack Compose, not a web page in a frame)
-shows the Overview, transactions, spending, fixed costs and the depot from your own server, with
-bank sync, hidden amounts and a fingerprint login.
-
-- Install: open the [latest Android release](https://github.com/MKI002/groschen-app/releases?q=android&expanded=true)
-  on your phone and tap the APK. Updates install over it, or let Obtainium watch this repository.
-- Connect: type your server's address, for example `192.168.178.20:8420`. Plain `http://` is
-  accepted only for home network and Tailscale addresses; anything else needs `https://`.
-- Fingerprint: after the first password login, the phone keeps a key in its secure hardware and
-  signs a one-time challenge after your fingerprint. Phones are listed (and removed) under
-  **Settings → Security → Phones with fingerprint** in the web interface.
-
-Details, building it yourself and the signing key for releases: [`android/README.md`](android/README.md).
-
-## Try it with demo data
-
-The quickest way is the **[live demo](https://mki002.github.io/groschen-app/)**: the real web app
-running in your browser on recorded sample data. Clicks work, changes are not kept, and no server
-or bank is involved.
-
-To run the whole thing yourself, Groschen ships with a made-up person, two years of invented bookings and a small depot, so you can
-look around without a bank account:
+To run the whole thing yourself, Groschen ships with a made-up person, two years of invented
+transactions and a small depot:
 
 ```bash
 mkdir demo-data
@@ -301,48 +236,55 @@ docker run --rm -p 8420:8420 -v "$PWD/demo-data:/data" ghcr.io/mki002/groschen-a
 
 Open http://localhost:8420, create a login, and skip the bank step.
 
-## Development
+</details>
 
-```bash
-# Backend (Python 3.12)
-cd backend
-python -m venv .venv && . .venv/bin/activate
-pip install --require-hashes --only-binary=:all: --no-deps -r requirements.txt
-pip install -r requirements-dev.txt
-ruff check . && ruff format --check .
-python -m pytest -q
-GROSCHEN_DATA=./data python -m groschen.demo   # optional: fill with demo data
-GROSCHEN_DATA=./data python -m groschen        # http://127.0.0.1:8420
+## Your bank
 
-# Web app (Node 22), with the backend running
-cd frontend
-npm ci
-npm run dev                                      # http://127.0.0.1:5173
-npm run build                                    # writes into backend/groschen/static
-npm run build:demo                               # the web demo, into dist-demo
-```
+**In Germany**, Groschen talks to your bank over FinTS, read-only, and fetches balances,
+transactions and, where the bank offers it, your depot. ING, the Sparkassen, Volks- and
+Raiffeisenbanken, Deutsche Bank, Postbank, Commerzbank, comdirect, DKB, Consorsbank and
+HypoVereinsbank are built in; pick yours by name, Bankleitzahl or IBAN. You need a free FinTS
+product ID once, and until it arrives you can import files.
 
-`requirements.txt` is generated from `requirements.in` (the command is at the top of that file).
-`overrides.txt` keeps the Hugging Face download client out of the image, since the model is
-already inside it. `model.lock.json` pins the model revision and file hashes, and the build
-stops if a download doesn't match. To move to a newer model revision, empty the three values;
-the next build prints the new ones as a note on the run.
+**Anywhere else**, export a CSV in your online banking and drop it in. Groschen reads the common
+layouts by itself. For one it has never seen, it shows the first rows and asks once which column
+is the date and which the amount. Pick your country and home currency on first start; money in
+other currencies is converted with the European Central Bank's daily rates if you switch that on,
+and the original amount stays visible.
 
-### Layout
+The table of banks, how approvals and TANs work, the 90-day login and how to get older history
+in: [`docs/banks.md`](docs/banks.md).
 
-```
-backend/groschen/
-  bank/         bank list, FinTS client, CSV import for any bank, storing transactions, sync
-  categorize/   rules, merchant list, model, learning
-  analytics/    cash flow, net worth, portfolio statistics, subscriptions, savings plans
-  api/          HTTP endpoints
-  netguard.py   allowlist for outgoing connections, and the connection log
-  selftest.py   checks run inside the finished image before it's published
-frontend/src/   React web app (no router or chart libraries)
-unraid/         Unraid container template
-docker-compose.yml  example for Docker Compose
-Dockerfile      web app, packages, model and app in one image
-```
+## Updates
+
+Every change to `main` is tested and built by GitHub Actions. The image is published only if the
+tests pass and the self-test inside the finished image loads the model, sorts sample texts and
+confirms the network guard holds.
+
+- Back up the data folder first.
+- Pull the new image and recreate the container: `docker compose pull && docker compose up -d`,
+  or **Check for updates** in Unraid, Portainer and the like. The database upgrades itself on
+  start.
+- Every build is also tagged with its date and commit, for example `2026.09.27-1a2b3c4`. To roll
+  back, use that tag instead of `latest`.
+- The app never updates itself. Base images, Python packages and GitHub Actions are pinned to
+  exact versions and hashes, and change only through a reviewed pull request.
+
+## Before you install
+
+- Only ING has been used with a real account so far. The other German banks follow what each
+  bank publishes about its FinTS access and CSV layout. If yours refuses, Settings shows what
+  the bank said, and an issue here with that message helps.
+- There is one login. Groschen is made for one person or one household, not for a team.
+- No ARM image yet, so no Raspberry Pi.
+- One dark design. There is no light mode.
+- English and German.
+
+## Working on it
+
+Python 3.12 and FastAPI behind, React in front with no router and no chart library, Kotlin for
+Android. Setup, the checks to run and a map of the code are in
+[`docs/development.md`](docs/development.md).
 
 ## License
 

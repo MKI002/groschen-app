@@ -1,0 +1,8 @@
+@font-face{font-family:Figtree;src:url(figtree.woff2) format("woff2");font-weight:300 900}
+:root{--bg:#0A0B0D;--bg-2:#0D0E11;--surface:#121418;--surface-2:#171A1F;--surface-3:#1D2026;--line:rgba(255,255,255,.065);--line-2:rgba(255,255,255,.1);
+--ink:#ECEDEF;--ink-2:#C9CCD2;--muted:#8D919A;--faint:#7E838C;--accent:#D6B46E;--accent-ink:#E8CB8A;--pos:#5BD1A0;--neg:#F08A72;--teal:#4FC3B8;--blue:#6E9BF0}
+*{box-sizing:border-box}
+html,body{margin:0;background:transparent}
+body{font:16px/1.5 Figtree,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.canvas{position:relative;overflow:hidden;background:var(--bg);border-radius:22px}
+.glow{position:absolute;border-radius:50%;pointer-events:none}

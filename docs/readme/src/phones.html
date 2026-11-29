@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.canvas{width:880px;height:606px;display:flex;justify-content:center;gap:34px;padding-top:54px}
+.g1{width:760px;height:760px;left:60px;top:-420px;background:radial-gradient(closest-side,rgba(214,180,110,.13),transparent)}
+.g2{width:560px;height:560px;left:-220px;top:260px;background:radial-gradient(closest-side,rgba(52,70,126,.2),transparent)}
+.g3{width:560px;height:560px;left:560px;top:300px;background:radial-gradient(closest-side,rgba(28,98,91,.18),transparent)}
+.phone{position:relative;width:232px;height:max-content;border-radius:38px;padding:7px;background:#1b1d22;border:1px solid rgba(255,255,255,.14);box-shadow:0 30px 90px rgba(0,0,0,.8)}
+.phone img{display:block;width:100%;border-radius:31px}
+.phone.mid{margin-top:-18px}
+.fade{position:absolute;left:0;right:0;bottom:0;height:120px;background:linear-gradient(to bottom,transparent,rgba(10,11,13,.95))}
+</style>
+<div class="canvas" id="c">
+  <i class="glow g1"></i><i class="glow g2"></i><i class="glow g3"></i>
+  <div class="phone"><img src="raw/phone-transactions.png"></div>
+  <div class="phone mid"><img src="raw/phone-overview.png"></div>
+  <div class="phone"><img src="raw/phone-investments.png"></div>
+</div>
