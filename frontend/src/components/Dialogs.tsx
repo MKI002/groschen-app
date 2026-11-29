@@ -6,6 +6,7 @@ import { useApp } from "../lib/app";
 import { colorVar } from "../lib/format";
 import type { Category, Connection, UserGroup } from "../lib/types";
 import { BankForm, type TestResult } from "./BankForm";
+import { FintsGuideLink } from "./FintsGuide";
 import { useCategories } from "./CategoryPicker";
 import { Icon } from "./Icons";
 import { Modal, useConfirm } from "./UI";
@@ -69,6 +70,11 @@ function ConnectBank({ onDone }: { onDone: () => void }) {
         </button>
       }
     >
+      {!connected && (
+        <p className="sub">
+          {t("fg.lead")} <FintsGuideLink />
+        </p>
+      )}
       <BankForm connected={connected} onConnected={setConnected} onAccountsChange={(accounts) => setConnected((c) => c && { ...c, accounts })} />
     </Modal>
   );
