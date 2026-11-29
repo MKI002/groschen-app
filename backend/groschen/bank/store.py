@@ -63,7 +63,9 @@ def split_synced_names(conn) -> int:
         name, iban = split_account(r["counterparty"], r["counterparty_iban"])
         if name == r["counterparty"] and iban == r["counterparty_iban"]:
             continue
-        base = _base(r["account_id"], {**r, "counterparty": name})
+        # Only what the fingerprint is made of: the row's database id stays out of it.
+        fields = {"date": r["date"], "amount": r["amount"], "counterparty": name, "purpose": r["purpose"]}
+        base = _base(r["account_id"], fields)
         n = 0
         taken = "SELECT 1 FROM transactions WHERE account_id = ? AND fingerprint = ? AND id != ?"
         while conn.execute(taken, (r["account_id"], _hash(base, n), r["id"])).fetchone():
