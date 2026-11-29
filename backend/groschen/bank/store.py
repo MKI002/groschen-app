@@ -18,53 +18,64 @@ def _name(text: str | None) -> str:
     return _norm(text)[:10]
 
 
+def _base(account_id: int, t: dict) -> str:
+    return "|".join(
+        [
+            str(account_id),
+            t["date"],
+            f"{float(t['amount']):.2f}",
+            _norm(t.get("counterparty"))[:40],
+            _norm(t.get("purpose"))[:80],
+        ]
+    )
+
+
 def fingerprints(account_id: int, txs: list[dict]) -> list[str]:
     """Stable ids for transactions. Identical rows on the same day get a running number."""
     seen: dict[str, int] = {}
     out = []
     for t in txs:
-        base = "|".join(
-            [
-                str(account_id),
-                t["date"],
-                f"{float(t['amount']):.2f}",
-                _norm(t.get("counterparty"))[:40],
-                _norm(t.get("purpose"))[:80],
-            ]
-        )
+        base = _base(account_id, t)
         n = seen.get(base, 0)
         seen[base] = n + 1
-        out.append(hashlib.sha1(f"{base}#{n}".encode(), usedforsecurity=False).hexdigest())
+        out.append(hashlib.sha256(f"{base}#{n}".encode()).hexdigest())
     return out
 
 
 def split_synced_names(conn) -> int:
     """Bank bookings saved with the other side's IBAN in front of the name ("DE89…Stadtwerke") get the
-    name and the IBAN apart, once. Their fingerprint follows, so the next sync doesn't add them again."""
+    name and the IBAN apart. Run before refingerprint, which gives them the matching fingerprint."""
     from .fints_client import split_account
 
     changed = 0
     found = conn.execute(
-        "SELECT rowid, account_id, date, amount, counterparty, counterparty_iban, purpose FROM transactions "
+        "SELECT id, counterparty, counterparty_iban FROM transactions "
         "WHERE source = 'fints' AND (counterparty GLOB '[A-Z][A-Z][0-9][0-9]*' "
         "OR counterparty GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*')"
     ).fetchall()
-    for row, acct, date, amount, party, party_iban, purpose in found:
+    for tx, party, party_iban in found:
         name, iban = split_account(party, party_iban)
-        if name == party and iban == party_iban:
-            continue
-        fields = {"date": date, "amount": amount, "counterparty": name, "purpose": purpose}
-        # The first running number that no other booking of the account has. (A plain dedup key, not a secret.)
-        taken = "SELECT 1 FROM transactions WHERE account_id = ? AND fingerprint = ? AND rowid != ?"
-        n = 1
-        while conn.execute(taken, (acct, fingerprints(acct, [fields] * n)[-1], row)).fetchone():
-            n += 1
-        conn.execute(
-            "UPDATE transactions SET counterparty = ?, counterparty_iban = ?, fingerprint = ? WHERE rowid = ?",
-            (name, iban, fingerprints(acct, [fields] * n)[-1], row),
-        )
-        changed += 1
+        if name != party or iban != party_iban:
+            conn.execute("UPDATE transactions SET counterparty = ?, counterparty_iban = ? WHERE id = ?", (name, iban, tx))
+            changed += 1
     return changed
+
+
+def refingerprint(conn) -> None:
+    """Fingerprint every saved booking again from what is stored, the way new ones are made.
+
+    Run once when the way changes (SHA-1 to SHA-256, names split from IBANs), so the next sync
+    recognises everything already there. Old and new fingerprints differ in length and can't clash.
+    """
+    rows = db.rows(conn.execute("SELECT id, account_id, date, amount, counterparty, purpose FROM transactions ORDER BY id"))
+    by_account: dict[int, list[dict]] = {}
+    for r in rows:
+        by_account.setdefault(r["account_id"], []).append(r)
+    for account, txs in by_account.items():
+        conn.executemany(
+            "UPDATE transactions SET fingerprint = ? WHERE id = ?",
+            [(fp, t["id"]) for fp, t in zip(fingerprints(account, txs), txs)],
+        )
 
 
 def upsert_account(conn, connection_id: int | None, acc: dict) -> int:

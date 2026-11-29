@@ -229,8 +229,30 @@ def test_names_saved_with_the_iban_in_front_are_split_once_and_not_synced_twice(
     }
     store.insert_transactions(conn, giro, [old], "fints")
     assert store.split_synced_names(conn) == 1
+    store.refingerprint(conn)
     row = conn.execute("SELECT counterparty, counterparty_iban FROM transactions WHERE account_id = ?", (giro,)).fetchone()
     assert dict(row) == {"counterparty": "Stadtwerke Musterstadt", "counterparty_iban": simbank.SHOP}
     conn.commit()
     r = run_sync(result["connection_id"])
     assert r["transactions"] == 4  # the bill wasn't added again
+
+
+def test_bookings_saved_with_old_fingerprints_are_recognised_after_the_upgrade(monkeypatch, conn):
+    from groschen.bank import store
+
+    bank = simbank.sparkasse()
+    _, result = connect(monkeypatch, bank, SPARKASSE_SERVER)
+    giro = accounts(conn)["Giro Komfort"]["id"]
+    run_sync(result["connection_id"])
+    # Two equal coffees on one day.
+    coffee = {"date": simbank.day(2).isoformat(), "amount": -3.2, "counterparty": "Cafe Eck", "purpose": "Kaffee"}
+    store.insert_transactions(conn, giro, [coffee, coffee], "fints")
+    # Old fingerprints look nothing like new ones (SHA-1, 40 characters).
+    conn.execute("UPDATE transactions SET fingerprint = 'old-' || id")
+    before = conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]
+    store.refingerprint(conn)
+    conn.commit()
+    bank.accounts[0].bookings.append(simbank.Booking(2, "-3.20", "Cafe Eck", "", "Kaffee"))
+    bank.accounts[0].bookings.append(simbank.Booking(2, "-3.20", "Cafe Eck", "", "Kaffee"))
+    run_sync(result["connection_id"])
+    assert conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0] == before

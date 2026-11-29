@@ -381,12 +381,14 @@ def init() -> None:
             conn.execute("INSERT INTO meta (key, value) VALUES ('refund_links', '1')")
         known = conn.execute("SELECT value FROM meta WHERE key = 'knowledge'").fetchone()
         stale = known is None or int(known[0]) < KNOWLEDGE
-        if conn.execute("SELECT 1 FROM meta WHERE key = 'fints_names'").fetchone() is None:
-            # Bank bookings saved with the other side's IBAN in front of the name get both apart, once.
+        if conn.execute("SELECT 1 FROM meta WHERE key = 'fingerprints'").fetchone() is None:
+            # Once: bank bookings saved with the other side's IBAN in front of the name get both apart,
+            # and every booking gets its fingerprint in the current way (SHA-256).
             from .bank import store
 
             stale = bool(store.split_synced_names(conn)) or stale
-            conn.execute("INSERT INTO meta (key, value) VALUES ('fints_names', '1')")
+            store.refingerprint(conn)
+            conn.execute("INSERT INTO meta (key, value) VALUES ('fingerprints', '2')")
         if conn.execute("SELECT 1 FROM meta WHERE key = 'merchant_keys'").fetchone() is None:
             # Merchant keys stopped counting spaces: rewrite saved ones, then sort again so one
             # merchant spelled two ways gets one category.
