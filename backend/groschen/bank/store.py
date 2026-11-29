@@ -18,31 +18,23 @@ def _name(text: str | None) -> str:
     return _norm(text)[:10]
 
 
-def _base(account_id: int, t: dict) -> str:
-    return "|".join(
-        [
-            str(account_id),
-            t["date"],
-            f"{float(t['amount']):.2f}",
-            _norm(t.get("counterparty"))[:40],
-            _norm(t.get("purpose"))[:80],
-        ]
-    )
-
-
-def _hash(base: str, n: int) -> str:
-    return hashlib.sha1(f"{base}#{n}".encode(), usedforsecurity=False).hexdigest()
-
-
 def fingerprints(account_id: int, txs: list[dict]) -> list[str]:
     """Stable ids for transactions. Identical rows on the same day get a running number."""
     seen: dict[str, int] = {}
     out = []
     for t in txs:
-        base = _base(account_id, t)
+        base = "|".join(
+            [
+                str(account_id),
+                t["date"],
+                f"{float(t['amount']):.2f}",
+                _norm(t.get("counterparty"))[:40],
+                _norm(t.get("purpose"))[:80],
+            ]
+        )
         n = seen.get(base, 0)
         seen[base] = n + 1
-        out.append(_hash(base, n))
+        out.append(hashlib.sha1(f"{base}#{n}".encode(), usedforsecurity=False).hexdigest())
     return out
 
 
@@ -65,14 +57,14 @@ def split_synced_names(conn) -> int:
             continue
         # Only what the fingerprint is made of: the row's database id stays out of it.
         fields = {"date": r["date"], "amount": r["amount"], "counterparty": name, "purpose": r["purpose"]}
-        base = _base(r["account_id"], fields)
-        n = 0
+        # The first of the running numbers that no other booking of the account has.
         taken = "SELECT 1 FROM transactions WHERE account_id = ? AND fingerprint = ? AND id != ?"
-        while conn.execute(taken, (r["account_id"], _hash(base, n), r["id"])).fetchone():
+        n = 1
+        while conn.execute(taken, (r["account_id"], fingerprints(r["account_id"], [fields] * n)[-1], r["id"])).fetchone():
             n += 1
         conn.execute(
             "UPDATE transactions SET counterparty = ?, counterparty_iban = ?, fingerprint = ? WHERE id = ?",
-            (name, iban, _hash(base, n), r["id"]),
+            (name, iban, fingerprints(r["account_id"], [fields] * n)[-1], r["id"]),
         )
         changed += 1
     return changed
