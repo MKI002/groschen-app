@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="base.css">
+<style>
+.canvas{width:880px;display:flex;align-items:center}
+.canvas img{display:block;width:880px}
+.canvas.fade{-webkit-mask-image:linear-gradient(to bottom,#000 72%,transparent);mask-image:linear-gradient(to bottom,#000 72%,transparent)}
+</style>
+<div class="canvas" id="c"><img id="i"></div>
+<script>
+// ?src=name[&h=height to pad to, the picture centred][&fade=1]
+const q = new URLSearchParams(location.search), c = document.getElementById("c");
+document.getElementById("i").src = "raw/" + q.get("src") + ".png";
+if (q.get("h")) { c.style.height = q.get("h") + "px"; }
+if (q.get("fade")) c.classList.add("fade");
+</script>
