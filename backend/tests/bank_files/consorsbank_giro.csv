@@ -1,0 +1,3 @@
+Buchung;Valuta;Sender / Empfänger;IBAN / Konto-Nr.;BIC / BLZ;Buchungstext;Verwendungszweck;Kategorie;Stichwörter;Umsatz geteilt;Betrag;Währung
+30.10.2026;30.10.2026;Stadtwerke Musterstadt;DE89701500000005556667;XXXXDEXX;Lastschrift;Abschlag Strom;Wohnen;;;-45,00;EUR
+29.10.2026;29.10.2026;Beispiel GmbH;DE89701500000005556667;XXXXDEXX;Gutschrift;Gehalt;Einkommen;;;2.500,00;EUR

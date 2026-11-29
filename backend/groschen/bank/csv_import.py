@@ -170,6 +170,7 @@ COLUMNS = {
         "buchung",
         "buchungstag",
         "buchungsdatum",
+        "belegdatum",
         "bookingdate",
         "datum",
         "transactiondate",
@@ -284,6 +285,7 @@ COLUMNS = {
         "ibanzahlungsbeteiligter",
         "ibanauftraggeberkonto",
         "ibankontonr",
+        "ibankontonummer",
         "partneriban",
         "gegenkontoiban",
         "iban",
@@ -338,7 +340,7 @@ COLUMNS = {
     "own_name": ["bezeichnungauftragskonto", "accountname"],
     "status": ["status", "state"],
 }
-GERMAN_DATES = {"buchung", "buchungstag", "buchungsdatum", "datum"}
+GERMAN_DATES = {"buchung", "buchungstag", "buchungsdatum", "belegdatum", "datum"}
 # Columns the web page lets the user pick when a file can't be read alone.
 MAPPABLE = ("date", "amount", "debit", "credit", "counterparty", "purpose", "currency", "balance")
 
@@ -474,12 +476,14 @@ def parse(
     default_currency: str = "EUR",
     month_first: bool = False,
     mapping: dict | None = None,
-) -> dict:
+    split: bool = False,
+):
     """Read a bank's CSV export.
 
     ``default_currency`` is the account's (or the home) currency for files that don't name one;
     ``month_first`` how ambiguous dates are read when the file itself doesn't tell (the home country's way);
-    ``mapping`` the columns the user picked for this kind of file (see NeedsMapping).
+    ``mapping`` the columns the user picked for this kind of file (see NeedsMapping);
+    ``split`` returns a list, one entry per account, for files whose rows name several (see parse_all).
     """
     text = _decode(raw)
     lines = text.splitlines()
@@ -610,8 +614,12 @@ def parse(
         except ValueError:
             value_date = date
         party_iban = re.sub(r"\s+", "", get("counterparty_iban") or "").upper()
-        if get("own_iban"):
-            own_ibans.extend(_valid_ibans(get("own_iban")))
+        if not party_iban and purpose and get("purpose") != purpose:
+            # comdirect writes it into the one text: "Empfänger: … Kto/IBAN: DE… BLZ/BIC: …".
+            in_text = _valid_ibans(get("purpose") or "")
+            party_iban = in_text[0] if in_text else ""
+        own = _valid_ibans(get("own_iban") or "")
+        own_ibans.extend(own)
         if get("own_name"):
             own_names.append(get("own_name"))
         currency = (
@@ -632,6 +640,7 @@ def parse(
                 "purpose": purpose,
                 "booking_text": get("booking_text"),
                 "_after": after,
+                "_own": own[0] if own else None,
             }
         )
 
@@ -653,27 +662,103 @@ def parse(
                 continue
     if balance is None:
         balance = footer_balance
-    newest = _newest(rows)
-    if balance is None and newest is not None:
-        balance = newest["_after"]
-    for r in rows:
-        r.pop("_after", None)
     name = meta.get("kontoname") or (own_names[0] if own_names else None)
     if not name:
         m = _ACCOUNT_NAME.search(pre)
         name = m.group(1) if m else None
     holder = meta.get("kunde") or meta.get("kontoinhaber") or meta.get("inhaber")
-    currencies = Counter(r["currency"] for r in rows)
-    return {
+    result = {
         "iban": iban,
         "account_name": name,
         "holder": (holder or "").strip() or None,
         "balance": balance,
-        "currency": currencies.most_common(1)[0][0] if currencies else default_currency,
         # A German bank's export: one without an IBAN still belongs to the user's only account of its kind.
         "german": german,
-        "rows": rows,
     }
+    # Rows that each name their own account (Sparkasse, Volksbank): one file can hold several accounts.
+    owners = list(dict.fromkeys(r["_own"] for r in rows if r["_own"]))
+    if len(owners) > 1 and all(r["_own"] for r in rows):
+        parts = [
+            _finish(
+                {**result, "iban": own, "account_name": None, "balance": None},
+                [r for r in rows if r["_own"] == own],
+                default_currency,
+            )
+            for own in owners
+        ]
+    else:
+        parts = [_finish(result, rows, default_currency)]
+    return parts if split else parts[0]
+
+
+def _finish(result: dict, rows: list[dict], default_currency: str) -> dict:
+    newest = _newest(rows)
+    if result["balance"] is None and newest is not None:
+        result["balance"] = newest["_after"]
+    clean = [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
+    currencies = Counter(r["currency"] for r in clean)
+    return {
+        **result,
+        "currency": currencies.most_common(1)[0][0] if currencies else default_currency,
+        "rows": clean,
+    }
+
+
+def _is_header(line: str) -> str | None:
+    """The delimiter, when this line names a date and an amount column."""
+    for delim in (";", ",", "\t"):
+        if delim in line:
+            names = [norm(c) for c in _cells(line, delim)]
+            if _match(names, "date") and (_match(names, "amount") or _match(names, "debit")):
+                return delim
+    return None
+
+
+def _is_booking(line: str, delim: str) -> bool:
+    for c in _cells(line, delim)[:3]:
+        try:
+            parse_date(c)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def sections(raw: bytes) -> list[bytes]:
+    """One export can hold several accounts one after the other, each with its own title and header
+    (comdirect's export of all accounts). Each comes back as a file of its own; most files are one."""
+    lines = _decode(raw).splitlines()
+    headers = [(i, d) for i, line in enumerate(lines) if (d := _is_header(line))]
+    starts = [0]
+    for (prev, delim), (at, _) in zip(headers, headers[1:]):
+        start = at
+        while start - 1 > prev and not _is_booking(lines[start - 1], delim):
+            start -= 1
+        # A header repeated without a title of its own (a printout's page break) continues the same account.
+        if any(c.strip(' ;,\t"') for c in lines[start:at]):
+            starts.append(start)
+    if len(starts) == 1:
+        return [raw]
+    ends = starts[1:] + [len(lines)]
+    return ["\n".join(lines[a:b]).encode() for a, b in zip(starts, ends)]
+
+
+def parse_all(raw: bytes, filename: str | None = None, **options) -> list[dict]:
+    """Every account in a bank file: usually one, more for an export of several accounts."""
+    if options.get("mapping"):
+        return parse(raw, filename, split=True, **options)
+    parts = sections(raw)
+    if len(parts) == 1:
+        return parse(raw, filename, split=True, **options)
+    out = []
+    for part in parts:
+        try:
+            out.extend(parse(part, None, split=True, **options))
+        except UserFacingError:
+            continue  # a part that isn't a list of bookings (a depot's holdings)
+    if not out:
+        raise NeedsMapping(preview(raw))
+    return out
 
 
 def _newest(rows: list[dict]) -> dict | None:

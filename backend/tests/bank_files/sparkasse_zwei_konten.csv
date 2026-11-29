@@ -1,0 +1,4 @@
+"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";"Beguenstigter/Zahlungspflichtiger";"Kontonummer/IBAN";"BIC (SWIFT-Code)";"Betrag";"Waehrung";"Info"
+"DE15370501980001234567";"30.10.26";"30.10.26";"FOLGELASTSCHRIFT";"Abschlag Strom";"Stadtwerke Musterstadt";"DE89701500000005556667";"XXXXDEXX";"-45,00";"EUR";"Umsatz gebucht"
+"DE15370501980001234567";"28.10.26";"28.10.26";"UEBERTRAG";"Sparen";"Alex Beispiel";"DE67370501980031234567";"COLSDE33XXX";"-200,00";"EUR";"Umsatz gebucht"
+"DE67370501980031234567";"28.10.26";"28.10.26";"UEBERTRAG";"Sparen";"Alex Beispiel";"DE15370501980001234567";"COLSDE33XXX";"200,00";"EUR";"Umsatz gebucht"

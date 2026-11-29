@@ -18,24 +18,64 @@ def _name(text: str | None) -> str:
     return _norm(text)[:10]
 
 
+def _base(account_id: int, t: dict) -> str:
+    return "|".join(
+        [
+            str(account_id),
+            t["date"],
+            f"{float(t['amount']):.2f}",
+            _norm(t.get("counterparty"))[:40],
+            _norm(t.get("purpose"))[:80],
+        ]
+    )
+
+
 def fingerprints(account_id: int, txs: list[dict]) -> list[str]:
     """Stable ids for transactions. Identical rows on the same day get a running number."""
     seen: dict[str, int] = {}
     out = []
     for t in txs:
-        base = "|".join(
-            [
-                str(account_id),
-                t["date"],
-                f"{float(t['amount']):.2f}",
-                _norm(t.get("counterparty"))[:40],
-                _norm(t.get("purpose"))[:80],
-            ]
-        )
+        base = _base(account_id, t)
         n = seen.get(base, 0)
         seen[base] = n + 1
-        out.append(hashlib.sha1(f"{base}#{n}".encode(), usedforsecurity=False).hexdigest())
+        out.append(hashlib.sha256(f"{base}#{n}".encode()).hexdigest())
     return out
+
+
+def split_synced_names(conn) -> int:
+    """Bank bookings saved with the other side's IBAN in front of the name ("DE89…Stadtwerke") get the
+    name and the IBAN apart. Run before refingerprint, which gives them the matching fingerprint."""
+    from .fints_client import split_account
+
+    changed = 0
+    found = conn.execute(
+        "SELECT id, counterparty, counterparty_iban FROM transactions "
+        "WHERE source = 'fints' AND (counterparty GLOB '[A-Z][A-Z][0-9][0-9]*' "
+        "OR counterparty GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*')"
+    ).fetchall()
+    for tx, party, party_iban in found:
+        name, iban = split_account(party, party_iban)
+        if name != party or iban != party_iban:
+            conn.execute("UPDATE transactions SET counterparty = ?, counterparty_iban = ? WHERE id = ?", (name, iban, tx))
+            changed += 1
+    return changed
+
+
+def refingerprint(conn) -> None:
+    """Fingerprint every saved booking again from what is stored, the way new ones are made.
+
+    Run once when the way changes (SHA-1 to SHA-256, names split from IBANs), so the next sync
+    recognises everything already there. Old and new fingerprints differ in length and can't clash.
+    """
+    rows = db.rows(conn.execute("SELECT id, account_id, date, amount, counterparty, purpose FROM transactions ORDER BY id"))
+    by_account: dict[int, list[dict]] = {}
+    for r in rows:
+        by_account.setdefault(r["account_id"], []).append(r)
+    for account, txs in by_account.items():
+        conn.executemany(
+            "UPDATE transactions SET fingerprint = ? WHERE id = ?",
+            [(fp, t["id"]) for fp, t in zip(fingerprints(account, txs), txs)],
+        )
 
 
 def upsert_account(conn, connection_id: int | None, acc: dict) -> int:
@@ -43,12 +83,19 @@ def upsert_account(conn, connection_id: int | None, acc: dict) -> int:
     if acc.get("iban"):
         existing = db.one(conn.execute("SELECT id FROM accounts WHERE iban = ?", (acc["iban"],)))
     if not existing and acc.get("account_number"):
-        existing = db.one(
+        # Accounts under one number differ by the sub-account (Deutsche Bank: Giro 00, savings 01, depot 50).
+        # With an IBAN on both sides the IBAN decides, above.
+        for row in db.rows(
             conn.execute(
-                "SELECT id FROM accounts WHERE account_number = ? AND COALESCE(blz, '') = COALESCE(?, '')",
+                "SELECT id, iban, subaccount FROM accounts WHERE account_number = ? AND COALESCE(blz, '') = COALESCE(?, '')",
                 (acc["account_number"], acc.get("blz")),
             )
-        )
+        ):
+            if row["iban"] and acc.get("iban"):
+                continue
+            if (row["subaccount"] or "").lstrip("0") == (acc.get("subaccount") or "").lstrip("0"):
+                existing = row
+                break
     if existing:
         conn.execute(
             "UPDATE accounts SET connection_id = COALESCE(?, connection_id), kind = ?, iban = COALESCE(?, iban), "

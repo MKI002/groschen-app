@@ -1,0 +1,27 @@
+;
+"Umsätze Girokonto";"Zeitraum: 30 Tage";
+"Neuer Kontostand";"1.234,56 EUR";
+
+"Buchungstag";"Wertstellung (Valuta)";"Vorgang";"Buchungstext";"Umsatz in EUR";
+"offen";"--";"Lastschrift / Belastung";"Empfänger: Kino Metropol Buchungstext: Tickets";"-24,00";
+"30.10.2026";"30.10.2026";"Lastschrift / Belastung";"Empfänger: Stadtwerke Musterstadt Kto/IBAN: DE89701500000005556667 BLZ/BIC: XXXXDEXX Buchungstext: Abschlag Strom Ref. 1A2B";"-45,00";
+"28.10.2026";"28.10.2026";"Übertrag / Überweisung";"Empfänger: Alex Beispiel Buchungstext: Sparen Ref. 5E6F";"-200,00";
+
+"Alter Kontostand";"1.479,56 EUR";
+;
+"Umsätze Visa-Karte (Kreditkarte)";"Zeitraum: 30 Tage";
+"Neuer Kontostand";"-62,30 EUR";
+
+"Buchungstag";"Umsatztag";"Vorgang";"Referenz";"Buchungstext";"Umsatz in EUR";
+"29.10.2026";"27.10.2026";"Visa-Umsatz";"7744112233";"BUCHHANDLUNG SEITENWEISE";"-38,30";
+"29.10.2026";"28.10.2026";"Visa-Umsatz";"7744112234";"KINO METROPOL";"-24,00";
+
+"Alter Kontostand";"0,00 EUR";
+;
+"Umsätze Tagesgeld PLUS-Konto";"Zeitraum: 30 Tage";
+"Neuer Kontostand";"3.200,00 EUR";
+
+"Buchungstag";"Wertstellung (Valuta)";"Vorgang";"Buchungstext";"Umsatz in EUR";
+"28.10.2026";"28.10.2026";"Übertrag / Überweisung";"Auftraggeber: Alex Beispiel Buchungstext: Sparen Ref. 5E6F";"200,00";
+
+"Alter Kontostand";"3.000,00 EUR";
