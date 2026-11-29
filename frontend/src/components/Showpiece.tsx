@@ -1,10 +1,10 @@
-// The animated centrepieces: money flowing through the Sankey and the
+// The animated centrepieces: calm dots along the pointed-at Sankey band and the
 // orbit of recurring payments. All drawn on canvas with useCanvasLoop, so they pause off
 // screen and in background tabs, do less on slow devices and hold still with reduced motion.
 
 import { useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
-import { currencySign, dateShort, eur, eur0, intervalName } from "../lib/format";
+import { dateShort, eur, eur0, intervalName } from "../lib/format";
 import { motionTier, useCanvasLoop } from "./Motion";
 
 // --- colour helpers ------------------------------------------------------------------------
@@ -47,7 +47,7 @@ function seeded(seed: number) {
 // --- money flowing through the Sankey ---------------------------------------------------------
 
 // from/to: the colour where a band starts and where it ends; nw: the width of the node it runs into;
-// delay: when the band starts pouring in (ms), so its comets only appear once it is there.
+// delay: when the band starts pouring in (ms). share and nw are kept for callers but not needed here.
 export type Band = { key: string; x0: number; a0: number; a1: number; x1: number; b0: number; b1: number; from: string; to: string; share: number; nw: number; delay: number };
 
 type Rgb = [number, number, number];
@@ -57,280 +57,67 @@ const bez = (p0: number, p1: number, p2: number, p3: number, u: number) => {
   return v * v * v * p0 + 3 * v * v * u * p1 + 3 * v * u * u * p2 + u * u * u * p3;
 };
 const mix = (a: Rgb, b: Rgb, u: number): Rgb => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
-function bandPath(ctx: CanvasRenderingContext2D, b: Band, k: number) {
-  const xm = ((b.x0 + b.x1) / 2) * k;
-  ctx.beginPath();
-  ctx.moveTo(b.x0 * k, b.a0 * k);
-  ctx.bezierCurveTo(xm, b.a0 * k, xm, b.b0 * k, b.x1 * k, b.b0 * k);
-  ctx.lineTo(b.x1 * k, b.b1 * k);
-  ctx.bezierCurveTo(xm, b.b1 * k, xm, b.a1 * k, b.x0 * k, b.a1 * k);
-  ctx.closePath();
-}
+// How many dots drift along a band, how long one takes to cross it (ms) and how far each one
+// glows (px).
+const DOTS = 7;
+const CROSS = 9000;
+const DOT_R = 5;
 
-// A comet, drawn once per colour and then reused: a soft glowing head with a small bright core, and a
-// tail that thins to a point and fades to nothing, so it reads as light rather than as a little pill.
-// The head sits at (hx, H / 2); the sprite is drawn along the band's direction.
-const COMET = { L: 38, H: 14, hx: 31, hr: 1.6 };
-// Colour steps per band, from where it starts to where it ends.
-const STEPS = 6;
-function cometSprite(c: Rgb, scale: number) {
-  const { L, H, hx, hr } = COMET;
-  const cv = document.createElement("canvas");
-  cv.width = Math.ceil(L * scale);
-  cv.height = Math.ceil(H * scale);
-  const x = cv.getContext("2d")!;
-  x.scale(scale, scale);
-  const cy = H / 2;
-  const tail = x.createLinearGradient(0, 0, hx, 0);
-  tail.addColorStop(0, rgba(c, 0));
-  tail.addColorStop(0.6, rgba(c, 0.16));
-  tail.addColorStop(1, rgba(c, 0.7));
-  x.beginPath();
-  x.moveTo(0, cy);
-  x.quadraticCurveTo(hx * 0.55, cy - hr * 0.35, hx, cy - hr);
-  x.lineTo(hx, cy + hr);
-  x.quadraticCurveTo(hx * 0.55, cy + hr * 0.35, 0, cy);
-  x.closePath();
-  x.fillStyle = tail;
-  x.fill();
-  const glow = x.createRadialGradient(hx, cy, 0, hx, cy, 6);
-  glow.addColorStop(0, rgba(c, 0.5));
-  glow.addColorStop(0.4, rgba(c, 0.18));
-  glow.addColorStop(1, rgba(c, 0));
-  x.fillStyle = glow;
-  x.beginPath();
-  x.arc(hx, cy, 6, 0, Math.PI * 2);
-  x.fill();
-  x.fillStyle = rgba(mix(c, [255, 255, 255], 0.6), 1);
-  x.beginPath();
-  x.arc(hx, cy, hr * 0.85, 0, Math.PI * 2);
-  x.fill();
-  return cv;
-}
-
-// Money flowing through the Sankey. Small comets travel along each band, more of them where
-// more money flows, and take on the colour of where they are heading. A few are spinning coins.
-// Where they arrive, the node lights up with a small ripple, so the busiest categories glow most.
-// Every few seconds a soft wave of light runs across all bands; the band under the pointer gets a
-// quicker one, its comets speed up and brighten while the others dim. Each comet moves on from
-// where it is by the time that passed, so a change of speed never makes the comets jump.
-// The "calm" setting and slow devices keep the comets only; "off" and reduced motion draw nothing.
+// Calm by design: at rest nothing moves (the bands only pour in once, in styles.css). Only the band
+// under the pointer gets a few slow, soft dots drifting along it, which fade in when you point at it
+// and fade out when you leave. Once they have faded the loop stops, so a chart nobody points at costs
+// nothing. Reduced motion and the "off" setting draw no dots at all.
 export function FlowParticles({ bands, W, hot }: { bands: Band[]; W: number; hot: string | null }) {
   const tier = motionTier();
-  const parts = useMemo(() => {
-    const rand = seeded(bands.length * 97 + 13);
-    const out: { band: number; u0: number; lane: number; v: number; r: number; coin: boolean; spin: number }[] = [];
-    bands.forEach((b, i) => {
-      // A share is 0..1 of the chart; anything outside (or not a number) must not flood the canvas.
-      const n = Math.round(Math.max(3, Math.sqrt(Math.min(1, Math.max(0, b.share || 0))) * 70));
-      for (let k = 0; k < n; k++) out.push({ band: i, u0: rand(), lane: (rand() - 0.5) * 0.84, v: 0.00007 + rand() * 0.00006, r: 0.9 + rand() * 1.3, coin: rand() < 0.045, spin: rand() * 6.28 });
-    });
-    return out;
-  }, [bands]);
-  // Many bands share their colours (the timeline has hundreds), so each colour is looked up once
-  // and each pair of colours gets one set of comet sprites.
   const colors = useMemo(() => {
     const known = new Map<string, Rgb>();
     const rc = (c: string) => known.get(c) ?? known.set(c, resolveColor(c)).get(c)!;
     return bands.map((b) => [rc(b.from), rc(b.to)] as [Rgb, Rgb]);
   }, [bands]);
-  const pairOf = useMemo(() => {
-    const idx = new Map<string, number>();
-    return bands.map((b) => idx.get(`${b.from}|${b.to}`) ?? idx.set(`${b.from}|${b.to}`, idx.size).get(`${b.from}|${b.to}`)!);
-  }, [bands]);
-  const font = useMemo(() => (typeof document === "undefined" ? "sans-serif" : getComputedStyle(document.body).fontFamily), []);
-  // One character fits on a coin: "€", "$", "£"; a longer sign ("CHF") leaves it plain.
-  const coinSign = useMemo(() => (currencySign().length === 1 ? currencySign() : ""), []);
-  // Where every comet is, each band's current speed, brightness and node glow (easing toward
-  // their targets instead of switching), and the ripples still spreading.
-  type State = { parts: typeof parts; u: Float64Array; speed: Float64Array; lit: Float64Array; glow: Float64Array; ripples: { j: number; y: number; t0: number }[]; born: number };
-  const flow = useRef<State | null>(null);
-  const sprites = useRef<{ colors: typeof colors; scale: number; list: HTMLCanvasElement[][] } | null>(null);
-  if (flow.current?.parts !== parts) {
-    const n = bands.length;
-    flow.current = {
-      parts,
-      u: Float64Array.from(parts, (p) => p.u0),
-      speed: new Float64Array(n).fill(1),
-      lit: new Float64Array(n).fill(1),
-      glow: new Float64Array(n),
-      ripples: [],
-      born: flow.current?.born ?? 0,
-    };
-  }
+  // How visible each band's dots are, easing toward 1 on the pointed-at band and 0 elsewhere.
+  const lit = useRef(new Float64Array(0));
+  if (lit.current.length !== bands.length) lit.current = new Float64Array(bands.length);
   const ref = useCanvasLoop(
-    ({ ctx, w, t: now, dt, budget, still }) => {
+    ({ ctx, w, t: now, dt, still }) => {
       if (still || tier === 0) return false;
-      const f = flow.current!;
-      if (!f.born) f.born = now;
-      const age = now - f.born;
-      // Streaks fade in band by band once each band has poured in.
-      const intro = clamp01((age - 600) / 900);
-      const shown = bands.map((b) => clamp01((age - b.delay - 650) / 600));
       const k = w / W;
-      const rich = tier === 2 && budget >= 0.5;
-      // The canvas is scaled to the screen's pixel ratio; comets are drawn with their own transform.
-      const D = ctx.getTransform().a;
-      const scale = Math.min(3, Math.ceil(D * 1.5));
-      let sp = sprites.current;
-      if (!sp || sp.colors !== colors || sp.scale !== scale) {
-        const firsts: [Rgb, Rgb][] = [];
-        pairOf.forEach((p, j) => (firsts[p] ??= colors[j]));
-        sp = sprites.current = { colors, scale, list: firsts.map(([c0, c1]) => Array.from({ length: STEPS }, (_, s) => cometSprite(mix(c0, c1, (s + 0.5) / STEPS), scale))) };
-      }
-      const ease = 1 - Math.exp(-dt / 160);
-      const cool = Math.exp(-dt / 420);
-      bands.forEach((b, j) => {
-        f.speed[j] += ((hot === b.key ? 2 : 1) - f.speed[j]) * ease;
-        f.lit[j] += ((hot === null || hot === b.key ? 1 : 0) - f.lit[j]) * ease;
-        f.glow[j] *= cool;
-      });
+      const ease = 1 - Math.exp(-dt / 220);
+      const hj = hot ? bands.findIndex((b) => b.key === hot) : -1;
+      let busy = false;
       ctx.globalCompositeOperation = "lighter";
-
-      // Waves of light: one across everything every 7 seconds, a quicker one along the hot band.
-      const sweep = (j: number, X: number, half: number, alpha: number) => {
-        const b = bands[j];
-        if (X - half > b.x1 * k || X + half < b.x0 * k || alpha < 0.005) return;
-        const c = mix(colors[j][0], colors[j][1], clamp01((X / k - b.x0) / (b.x1 - b.x0)));
-        const g = ctx.createLinearGradient(X - half, 0, X + half, 0);
-        g.addColorStop(0, rgba(c, 0));
-        g.addColorStop(0.5, rgba(c, alpha));
-        g.addColorStop(1, rgba(c, 0));
-        bandPath(ctx, b, k);
-        ctx.fillStyle = g;
-        ctx.fill();
-        // ...and runs along the band's edges like light on a rail.
-        const e = ctx.createLinearGradient(X - half, 0, X + half, 0);
-        e.addColorStop(0, rgba(c, 0));
-        e.addColorStop(0.5, rgba(c, Math.min(0.9, alpha * 3.5)));
-        e.addColorStop(1, rgba(c, 0));
-        const xm = ((b.x0 + b.x1) / 2) * k;
-        ctx.beginPath();
-        ctx.moveTo(b.x0 * k, b.a0 * k);
-        ctx.bezierCurveTo(xm, b.a0 * k, xm, b.b0 * k, b.x1 * k, b.b0 * k);
-        ctx.moveTo(b.x0 * k, b.a1 * k);
-        ctx.bezierCurveTo(xm, b.a1 * k, xm, b.b1 * k, b.x1 * k, b.b1 * k);
-        ctx.strokeStyle = e;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      };
-      if (rich && intro === 1 && bands.length) {
-        const ph = (age - 1500) % 7000;
-        if (ph >= 0 && ph < 2600) {
-          const p = ph / 2600;
-          const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-          let lo = Infinity, hi = -Infinity;
-          for (const b of bands) {
-            lo = Math.min(lo, b.x0);
-            hi = Math.max(hi, b.x1);
-          }
-          const X = (lo - 160 + (hi - lo + 320) * e) * k;
-          bands.forEach((_, j) => sweep(j, X, 130 * k, 0.22 * f.lit[j]));
-        }
-        const hj = hot ? bands.findIndex((b) => b.key === hot) : -1;
-        if (hj >= 0) {
-          const b = bands[hj];
-          const p = (now % 1400) / 1400;
-          sweep(hj, (b.x0 - 60 + (b.x1 - b.x0 + 120) * p) * k, 80 * k, 0.24);
-        }
-      }
-
-      // The comets.
-      const keep = budget * (tier === 1 ? 0.45 : 1);
-      const peak = 0.9;
-      const coins: { x: number; y: number; c: Rgb; a: number; spin: number }[] = [];
-      for (let i = 0; i < parts.length; i++) {
-        const p = parts[i];
-        const j = p.band;
-        const next = f.u[i] + dt * p.v * f.speed[j];
-        if (next >= 1) {
-          f.glow[j] = Math.min(1, f.glow[j] + 0.2);
-          if (rich && f.ripples.length < 36 && bands[j].key.startsWith("spending:") && (i * 0.382) % 1 < 0.5) f.ripples.push({ j, y: p.lane, t0: now });
-        }
-        const u = (f.u[i] = next % 1);
-        if ((i * 0.618) % 1 > keep) continue;
-        const b = bands[j];
-        const a = (0.15 + (peak - 0.15) * f.lit[j]) * Math.sin(Math.PI * u) * shown[j];
-        if (a < 0.01) continue;
-        const xm = (b.x0 + b.x1) / 2;
-        const at = (uu: number) => {
-          const x = bez(b.x0, xm, xm, b.x1, uu);
-          const top = bez(b.a0, b.a0, b.b0, b.b0, uu);
-          const bot = bez(b.a1, b.a1, b.b1, b.b1, uu);
-          return [x * k, (top + (bot - top) * (0.5 + p.lane)) * k];
-        };
-        const [x1, y1] = at(u);
-        if (p.coin && rich && Math.min(b.a1 - b.a0, b.b1 - b.b0) * k > 11) {
-          coins.push({ x: x1, y: y1, c: mix(colors[j][0], colors[j][1], u), a, spin: p.spin });
-          continue;
-        }
-        // Point the comet where the band is heading; a faster band stretches its tail.
-        const [xa, ya] = at(u + 0.005);
-        const len = Math.hypot(xa - x1, ya - y1) || 1;
-        const cos = (xa - x1) / len, sin = (ya - y1) / len;
-        const sy = p.r / 1.5, sx = sy * (1 + 0.5 * (f.speed[j] - 1));
-        ctx.globalAlpha = Math.min(1, a);
-        ctx.setTransform(D * cos * sx, D * sin * sx, -D * sin * sy, D * cos * sy, D * x1, D * y1);
-        ctx.drawImage(sp.list[pairOf[j]][Math.min(STEPS - 1, Math.floor(u * STEPS))], -COMET.hx, -COMET.H / 2, COMET.L, COMET.H);
-      }
-      ctx.setTransform(D, 0, 0, D, 0, 0);
-      ctx.globalAlpha = 1;
-
-      // Nodes light up where money arrives, with a ripple now and then.
       bands.forEach((b, j) => {
-        const g = f.glow[j] * shown[j] * (0.35 + 0.65 * f.lit[j]);
-        if (g < 0.02) return;
-        const x = b.x1 * k, y = b.b0 * k, hgt = Math.max((b.b1 - b.b0) * k, 1.5), nw = b.nw * k;
-        ctx.fillStyle = rgba(colors[j][1], g * 0.16);
-        roundRect(ctx, x - 3, y - 3, nw + 6, hgt + 6, 5);
-        ctx.fill();
-        ctx.fillStyle = rgba([255, 255, 255], g * 0.22);
-        roundRect(ctx, x, y, nw, hgt, 2);
-        ctx.fill();
-      });
-      if (f.ripples.length) {
-        f.ripples = f.ripples.filter((r) => now - r.t0 < 750);
-        ctx.lineWidth = 1.2;
-        for (const r of f.ripples) {
-          const b = bands[r.j];
-          if (!b) continue;
-          const q = (now - r.t0) / 750;
-          const rad = 2 + 11 * (1 - Math.pow(1 - q, 3));
-          ctx.strokeStyle = rgba(colors[r.j][1], 0.55 * (1 - q) * intro * (0.3 + 0.7 * f.lit[r.j]));
-          ctx.beginPath();
-          ctx.arc(b.x1 * k, (b.b0 + (b.b1 - b.b0) * (0.5 + r.y)) * k, rad, 0, Math.PI * 2);
-          ctx.stroke();
+        const l = (lit.current[j] += ((j === hj ? 1 : 0) - lit.current[j]) * ease);
+        if (l < 0.01) {
+          lit.current[j] = 0;
+          return;
         }
-      }
-
-      // Coins spin as they travel; drawn normally so the € (or the home currency's sign) stays readable.
-      ctx.globalCompositeOperation = "source-over";
-      if (coins.length) {
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.font = `700 7.5px ${font}`;
-        for (const c of coins) {
-          const s = Math.cos(now * 0.0035 + c.spin);
-          ctx.save();
-          ctx.translate(c.x, c.y);
-          ctx.scale(Math.max(0.15, Math.abs(s)), 1);
+        busy = true;
+        const xm = (b.x0 + b.x1) / 2;
+        for (let i = 0; i < DOTS; i++) {
+          const lane = (((i * 0.618) % 1) - 0.5) * 0.7;
+          const u = (now / CROSS + i / DOTS + ((i * 0.37) % 0.1)) % 1;
+          const x = bez(b.x0, xm, xm, b.x1, u) * k;
+          const top = bez(b.a0, b.a0, b.b0, b.b0, u), bot = bez(b.a1, b.a1, b.b1, b.b1, u);
+          const y = (top + (bot - top) * (0.5 + lane)) * k;
+          const a = 0.55 * Math.sin(Math.PI * u) * l;
+          if (a < 0.01) continue;
+          const c = mix(colors[j][0], colors[j][1], u);
+          const g = ctx.createRadialGradient(x, y, 0, x, y, DOT_R);
+          g.addColorStop(0, rgba(mix(c, [255, 255, 255], 0.4), a));
+          g.addColorStop(1, rgba(c, 0));
+          ctx.fillStyle = g;
           ctx.beginPath();
-          ctx.arc(0, 0, 4.8, 0, Math.PI * 2);
-          ctx.fillStyle = rgba(c.c, Math.min(1, c.a * 1.1));
+          ctx.arc(x, y, DOT_R, 0, Math.PI * 2);
           ctx.fill();
-          if (Math.abs(s) > 0.5) {
-            ctx.fillStyle = rgba([8, 10, 12], c.a * 0.9);
-            ctx.fillText(coinSign, 0, 0.5);
-          }
-          ctx.restore();
         }
-      }
-      ctx.setTransform(D, 0, 0, D, 0, 0);
+      });
+      ctx.globalCompositeOperation = "source-over";
+      // Keep going while a band is pointed at or its dots are still fading out.
+      return busy || hj >= 0;
     },
-    // The pointer is read on every frame, so hovering doesn't restart the loop.
-    [parts, colors, pairOf, W, tier, font],
+    // A new pointed-at band restarts the loop, which stops by itself once the dots have faded.
+    [bands, colors, W, tier, hot],
   );
   return <canvas ref={ref} className="overlay-canvas" aria-hidden="true" />;
 }
