@@ -44,27 +44,24 @@ def split_synced_names(conn) -> int:
     from .fints_client import split_account
 
     changed = 0
-    rows = db.rows(
-        conn.execute(
-            "SELECT id, account_id, date, amount, counterparty, counterparty_iban, purpose FROM transactions "
-            "WHERE source = 'fints' AND (counterparty GLOB '[A-Z][A-Z][0-9][0-9]*' "
-            "OR counterparty GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*')"
-        )
-    )
-    for r in rows:
-        name, iban = split_account(r["counterparty"], r["counterparty_iban"])
-        if name == r["counterparty"] and iban == r["counterparty_iban"]:
+    found = conn.execute(
+        "SELECT rowid, account_id, date, amount, counterparty, counterparty_iban, purpose FROM transactions "
+        "WHERE source = 'fints' AND (counterparty GLOB '[A-Z][A-Z][0-9][0-9]*' "
+        "OR counterparty GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*')"
+    ).fetchall()
+    for row, acct, date, amount, party, party_iban, purpose in found:
+        name, iban = split_account(party, party_iban)
+        if name == party and iban == party_iban:
             continue
-        # Only what the fingerprint is made of: the row's database id stays out of it.
-        fields = {"date": r["date"], "amount": r["amount"], "counterparty": name, "purpose": r["purpose"]}
-        # The first of the running numbers that no other booking of the account has.
-        taken = "SELECT 1 FROM transactions WHERE account_id = ? AND fingerprint = ? AND id != ?"
+        fields = {"date": date, "amount": amount, "counterparty": name, "purpose": purpose}
+        # The first running number that no other booking of the account has. (A plain dedup key, not a secret.)
+        taken = "SELECT 1 FROM transactions WHERE account_id = ? AND fingerprint = ? AND rowid != ?"
         n = 1
-        while conn.execute(taken, (r["account_id"], fingerprints(r["account_id"], [fields] * n)[-1], r["id"])).fetchone():
+        while conn.execute(taken, (acct, fingerprints(acct, [fields] * n)[-1], row)).fetchone():
             n += 1
         conn.execute(
-            "UPDATE transactions SET counterparty = ?, counterparty_iban = ?, fingerprint = ? WHERE id = ?",
-            (name, iban, fingerprints(r["account_id"], [fields] * n)[-1], r["id"]),
+            "UPDATE transactions SET counterparty = ?, counterparty_iban = ?, fingerprint = ? WHERE rowid = ?",
+            (name, iban, fingerprints(acct, [fields] * n)[-1], row),
         )
         changed += 1
     return changed
