@@ -22,7 +22,7 @@ sorting is done by a small language model that ships inside the image and runs o
 <sub>The name: a Groschen was Germany's ten-pfennig coin. Small change, counted properly.</sub>
 
 <p align="center">
-  <img src="docs/readme/tour.gif" width="100%" alt="A walk through Groschen: the start screen, the overview, the flow of the money, transactions, fixed costs as an orbit, the depot, and amounts being hidden.">
+  <img src="docs/readme/tour.webp" width="100%" alt="A walk through Groschen: the start screen, the overview, the flow of the money, transactions, fixed costs as an orbit, the depot, and amounts being hidden.">
 </p>
 
 <sub>Sixteen seconds of the real app. Every person, employer and amount on this page is made up; it is the same sample data the <a href="https://mki002.github.io/groschen-app/">live demo</a> runs on.</sub>
@@ -111,7 +111,7 @@ turns every amount into blurred nines with the right number of digits. The page 
 and gives nothing away.
 
 <p align="center">
-  <img src="docs/readme/hide.gif" width="100%" alt="Clicking the eye blurs every amount on the page, clicking again brings them back">
+  <img src="docs/readme/hide.webp" width="100%" alt="Clicking the eye blurs every amount on the page, clicking again brings them back">
 </p>
 
 ## On your phone
