@@ -1,8 +1,9 @@
 // Makes the pictures and clips the README shows (docs/readme), from the web demo's made-up data.
 //   cd frontend && npm ci && npm run build:demo && node scripts/readme-media.cjs
-// Add --stills to leave the two clips as they are. Needs Playwright with Chromium, and ffmpeg
-// for the clips. The layouts for the banner, the
-// phone line-up and the network picture are the HTML files in docs/readme/src.
+// Add --stills to leave the two clips as they are, or --clips to make only those. Needs
+// Playwright with Chromium, and for the clips ffmpeg and img2webp (the "webp" package).
+// The layouts for the banner, the phone line-up and the network picture are the HTML files in
+// docs/readme/src.
 const { chromium } = require("playwright");
 const { execFileSync } = require("child_process");
 const fs = require("fs");
@@ -15,6 +16,7 @@ const SRC = path.resolve(FRONT, "../docs/readme/src");
 const OUT = path.resolve(FRONT, "../docs/readme");
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), "groschen-readme-"));
 const RAW = path.join(WORK, "raw");
+const CLIP_WIDTH = 1600; // the clips are shown about 850 wide, so this stays sharp on a dense screen
 const PAD = 22; // room around a card, in CSS pixels; 836 + 2 * 22 = an 880 wide panel
 
 // The built demo is handed to the browser straight from disk under a made-up address, so no
@@ -49,7 +51,15 @@ async function open(browser, { width, height, scale = 2, mobile = false, pointer
     const add = () => { const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s); };
     if (document.head) add(); else document.addEventListener("DOMContentLoaded", add);
   }, NO_PILL);
-  if (pointer) await ctx.addInitScript(POINTER);
+  if (pointer) {
+    await ctx.addInitScript(POINTER);
+    // In a clip, the slowly drifting glow behind the page would change every pixel of every
+    // frame, which costs size and sharpness. It stands still while recording.
+    await ctx.addInitScript((css) => {
+      const add = () => { const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s); };
+      if (document.head) add(); else document.addEventListener("DOMContentLoaded", add);
+    }, ".mesh,.mesh i{animation:none!important}");
+  }
   await ctx.route(BASE.replace("/groschen-app/", "/**"), fromDisk);
   const page = await ctx.newPage();
   const go = async (route, wait = 4500) => { await page.goto(BASE + route); await page.waitForTimeout(wait); };
@@ -96,9 +106,10 @@ async function stills(browser) {
   await s.ctx.close();
 }
 
-// Records what the page paints while `act` drives it, then has ffmpeg turn the frames into a GIF.
-async function clipOf(browser, name, view, act, { speed = 1, fps = 12, colors = 160 } = {}) {
-  const s = await open(browser, { ...view, scale: 1, pointer: true });
+// Records what the page paints while `act` drives it, at twice the size it is shown, and packs
+// the frames into an animated WebP: full colour, unlike a GIF with its 256.
+async function clipOf(browser, name, view, act, { speed = 1, quality = 88 } = {}) {
+  const s = await open(browser, { ...view, scale: 2, pointer: true });
   const dir = path.join(WORK, name); fs.mkdirSync(dir);
   const cdp = await s.ctx.newCDPSession(s.page);
   const frames = []; let recording = false;
@@ -139,8 +150,14 @@ async function clipOf(browser, name, view, act, { speed = 1, fps = 12, colors = 
   frames.forEach((f, i) => { list += `file '${f.file}'\nduration ${(i + 1 < frames.length ? frames[i + 1].at - f.at : 0.8).toFixed(4)}\n`; });
   list += `file '${frames[frames.length - 1].file}'\n`;
   const listFile = path.join(dir, "frames.txt"); fs.writeFileSync(listFile, list);
-  const filter = `setpts=PTS/${speed},fps=${fps},scale=880:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`;
-  execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listFile, "-vf", filter, path.join(OUT, name + ".gif")]);
+  console.log(name, frames.length, "frames in", (frames[frames.length - 1].at - frames[0].at).toFixed(1), "s");
+  // ffmpeg evens the frames out to 25 a second, img2webp packs them. A full picture every few
+  // frames (-kmin, -kmax) is what keeps old pictures from ghosting through on the dark page.
+  const seq = path.join(dir, "seq"); fs.mkdirSync(seq);
+  execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listFile,
+    "-vf", `setpts=PTS/${speed},fps=25,scale=${CLIP_WIDTH}:-2:flags=lanczos`, path.join(seq, "%05d.png")]);
+  const pictures = fs.readdirSync(seq).sort().map((f) => path.join(seq, f));
+  execFileSync("img2webp", ["-loop", "0", "-mixed", "-q", String(quality), "-m", "4", "-kmin", "3", "-kmax", "5", "-d", "40", ...pictures, "-o", path.join(OUT, name + ".webp")], { stdio: "ignore" });
 }
 
 async function clips(browser) {
@@ -171,7 +188,7 @@ async function clips(browser) {
     await t.click(eye, 2200);
     await t.click(eye, 1300);
     await t.glide(520, 300, 600); await t.wait(300);
-  }, { fps: 14, colors: 128 });
+  });
 }
 
 // Lays the raw captures out with the files in docs/readme/src and saves the finished pictures.
@@ -204,12 +221,12 @@ async function compose(browser) {
   fs.mkdirSync(RAW, { recursive: true }); fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
   try {
-    await stills(browser);
+    if (!process.argv.includes("--clips")) await stills(browser);
     if (!process.argv.includes("--stills")) await clips(browser);
-    await compose(browser);
+    if (!process.argv.includes("--clips")) await compose(browser);
   } finally {
     await browser.close();
-    fs.rmSync(WORK, { recursive: true, force: true });
+    if (process.argv.includes("--keep")) console.log("kept", WORK); else fs.rmSync(WORK, { recursive: true, force: true });
   }
-  for (const f of fs.readdirSync(OUT).filter((f) => /\.(png|gif)$/.test(f)).sort()) console.log(f.padEnd(24), Math.round(fs.statSync(path.join(OUT, f)).size / 1024) + " KB");
+  for (const f of fs.readdirSync(OUT).filter((f) => /\.(png|webp)$/.test(f)).sort()) console.log(f.padEnd(24), Math.round(fs.statSync(path.join(OUT, f)).size / 1024) + " KB");
 })();
