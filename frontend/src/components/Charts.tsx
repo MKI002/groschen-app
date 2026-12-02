@@ -894,7 +894,7 @@ export type PricePoint = { d: string; p: number };
 
 // Labels along a time axis for the points from i0 to i1, spanning `days` days: years, months, weeks or
 // days, whichever fits, thinned by a rule that holds while zooming, so they don't jump about.
-export const axisUnit = (days: number, monthly: boolean) => (days > 1100 ? "year" : days > 80 || monthly ? "month" : days > 20 ? "week" : "day");
+export const axisUnit = (days: number, monthly: boolean) => (days > 1100 ? "year" : days > 80 || monthly ? "month" : days > 45 ? "week" : "day");
 export function axisMarks(dates: string[], i0: number, i1: number, days: number, room: number): { i: number; text: string }[] {
   const unit = axisUnit(days, dates[0]?.length === 7);
   const found: { i: number; k: number; text: string }[] = [];

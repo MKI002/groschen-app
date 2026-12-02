@@ -122,12 +122,23 @@ export function DepotChart({ days, zoom }: { days: DayPoint[]; zoom: Zoom }) {
   const room = narrow ? 4 : labelsFor(iw);
   const centred = bars.length > 0 && bars[0].unit === axisUnit(spanDays, dates[0]?.length === 7);
   const sameYear = bars.length > 0 && bars[0].key.slice(0, 4) === bars[bars.length - 1].key.slice(0, 4);
-  const step = every(bars.length, room);
+  // Daily bars with room for a label each show just the day's number, with the month where it starts.
+  const allDays = centred && bars[0].unit === "day" && !narrow && iw / bars.length >= 26;
+  const step = allDays ? 1 : every(bars.length, room);
+  const barText = (x: Bucket, k: number) =>
+    x.unit === "month" ? (sameYear ? monthShort(x.key) : monthLabel(x.key)) : allDays && k > 0 && x.key.slice(8) !== "01" ? String(Number(x.key.slice(8))) : dayMonth(x.key);
   const marks = (
     centred
-      ? bars.filter((x) => barOrdinal(x) % step === 0).map((x) => ({ key: x.key, x: (X(x.i0 - 1) + X(x.i1)) / 2, text: x.unit === "month" ? (sameYear ? monthShort(x.key) : monthLabel(x.key)) : dayMonth(x.key) }))
+      ? bars.filter((x) => barOrdinal(x) % step === 0).map((x, k) => ({ key: x.key, x: (X(x.i0 - 1) + X(x.i1)) / 2, text: barText(x, k) }))
       : axisMarks(dates, Math.floor(a), Math.ceil(b), spanDays, room).map((m) => ({ key: String(m.i), x: X(m.i), text: m.text }))
   ).filter((m) => m.x >= l + 8 && m.x <= W - r - 8);
+
+  // Bars wide enough carry their own amount; without any, a small scale beside them does.
+  const barFits = (x: Bucket) => {
+    const w = X(x.i1) - X(x.i0 - 1), inset = Math.min(3, w * 0.18);
+    return labels && Math.abs(x.gain) >= 0.5 && bars.length <= 24 && w - 2 * inset >= signedShort(x.gain).length * 6.4 + 6;
+  };
+  const sideScale = bars.length > 0 && !bars.some(barFits);
 
   const bucketAt = (i: number) => bars.find((x) => i >= x.i0 && i <= x.i1) ?? null;
   const hb = hover !== null ? bucketAt(hover) : null;
@@ -202,7 +213,7 @@ export function DepotChart({ days, zoom }: { days: DayPoint[]; zoom: Zoom }) {
               const xa = X(x.i0 - 1), xb = X(x.i1), w = xb - xa, inset = Math.min(3, w * 0.18);
               const y = BY(Math.max(x.gain, 0)), height = Math.max(Math.abs(BY(x.gain) - zeroY), x.gain ? 1 : 0);
               const text = signedShort(x.gain);
-              const fits = labels && Math.abs(x.gain) >= 0.5 && bars.length <= 24 && w - 2 * inset >= text.length * 6.4 + 6;
+              const fits = barFits(x);
               return (
                 <g key={x.key} className={hb && hb !== x ? "gb dim" : "gb"}>
                   <rect
@@ -230,7 +241,7 @@ export function DepotChart({ days, zoom }: { days: DayPoint[]; zoom: Zoom }) {
               <circle cx={X(hover)} cy={Y(vals[hover])} r={5} fill="var(--accent)" stroke="var(--surface)" strokeWidth={2} />
             </g>
           )}
-          {!labels && bars.length > 0 && (
+          {sideScale && (
             <>
               {most > 0.5 && (
                 <text x={l - 8} y={barTop + 9} textAnchor="end">
