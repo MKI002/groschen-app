@@ -46,10 +46,11 @@ export function gainBetween(days: DayPoint[], i0: number, i1: number, end?: numb
 export type Unit = "month" | "week" | "day";
 export type Bucket = { key: string; unit: Unit; i0: number; i1: number; gain: number };
 
-// Months for a long view, weeks for a few months, days for a few weeks.
+// Months for a long view, weeks for a few months, days for up to about six weeks (so the last 30
+// days and any single month show every day).
 export function unitFor(days: { date: string }[], i0: number, i1: number): Unit {
   const span = (timeOf(days[i1].date) - timeOf(days[i0].date)) / 864e5;
-  return span > 110 ? "month" : span > 24 ? "week" : "day";
+  return span > 110 ? "month" : span > 45 ? "week" : "day";
 }
 
 export function mondayOf(iso: string) {
