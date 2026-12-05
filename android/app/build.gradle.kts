@@ -21,7 +21,12 @@ val keystorePassword = providers.environmentVariable("GROSCHEN_KEYSTORE_PASSWORD
 
 android {
     namespace = "io.github.mki002.groschen"
-    compileSdk = 37
+    // Compose 1.13 (BOM 2026.11) needs the Android 37.1 APIs to compile against.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.mki002.groschen"
