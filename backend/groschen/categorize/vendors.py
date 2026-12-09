@@ -116,6 +116,17 @@ def match(text: str | None, payees: tuple[str | None, ...] = ()) -> tuple[str, s
     counterparty, the shop behind PayPal). The longest name wins, so "Uber Eats" beats "Uber"; on a
     tie the name the payee starts with wins. Payment services such as Klarna count only without a shop.
     """
+    best = _best(text, payees)
+    return best[:2] if best else None
+
+
+def named_shop(text: str | None, payees: tuple[str | None, ...] = ()) -> str | None:
+    """The best-known shop named in a booking, or None. Payment services (Klarna, Ratepay ...) don't count."""
+    best = _best(text, payees)
+    return best[1] if best and not best[2] else None
+
+
+def _best(text, payees):
     best = _longest(words(text), ANYWHERE)
     for payee in payees:
         lw = _lead_words(payee)
@@ -123,7 +134,7 @@ def match(text: str | None, payees: tuple[str | None, ...] = ()) -> tuple[str, s
             hit = _longest(lw, table, start_only=True)
             if hit and (not best or hit[0] >= best[0]):
                 best = hit
-    return best[1][:2] if best else None
+    return best[1] if best else None
 
 
 def shop_name(payee: str | None) -> str | None:

@@ -176,6 +176,8 @@ export type Tx = {
   merchant: string;
   counts_for: string | null; // salary paid late in a month: the date it counts for instead
   subscription: "yes" | "no" | null;
+  /** Paid through PayPal (or Klarna ...) and the bank text doesn't say which shop: sorted alone. */
+  hidden_shop?: string | null;
   roundup?: boolean; // a round-up like Kleingeld Plus' (the Transactions list folds a day's round-ups)
   move?: TxMove | null; // money only moved between own accounts: neither spent nor earned
   detail?: string; // the purpose without bank references, for the second line in lists ("" when it adds nothing)

@@ -183,3 +183,87 @@ def test_existing_install_gets_general_categories(conn):
     names = [r[0] for r in conn.execute("SELECT name FROM categories WHERE grp = 'Subscriptions' ORDER BY sort")]
     assert names == ["Subscriptions", "Streaming", "Software & cloud", "Fitness"]
     assert conn.execute("SELECT COUNT(*) FROM categories WHERE name = 'Insurance'").fetchone()[0] == 1
+
+
+PP = "PayPal Europe S.a.r.l. et Cie S.C.A"
+
+
+def _days_ago(n):
+    import datetime as dt
+
+    return (dt.date.today() - dt.timedelta(days=n)).isoformat()
+
+
+def _sort_by_hand(conn, tx_id, name, similar=True):
+    cat = conn.execute("SELECT id FROM categories WHERE name = ?", (name,)).fetchone()[0]
+    conn.execute("UPDATE transactions SET category_id = ?, cat_source = 'user', needs_review = 0 WHERE id = ?", (cat, tx_id))
+    tx = db.one(conn.execute("SELECT * FROM transactions WHERE id = ?", (tx_id,)))
+    engine.learn(conn, tx, cat)
+    return engine.apply_to_same_merchant(conn, tx, cat) if similar else 0
+
+
+def test_paypal_without_shop_is_sorted_alone(conn):
+    """One PayPal payment that doesn't name the shop is no reason to sort all the others the same way."""
+    acc = _account(conn)
+    game = _add(conn, acc, _days_ago(20), -9.5, PP, "1049900000001 PP.5555.PP PAYPAL")
+    other = _add(conn, acc, _days_ago(15), -42.0, PP, "1049900000002 PP.5555.PP PAYPAL")
+    masked = _add(conn, acc, _days_ago(10), -18.0, PP, "XXX")
+    engine.categorize(conn)
+    assert _sort_by_hand(conn, game, "Gaming") == 0
+    assert conn.execute("SELECT COUNT(*) FROM merchant_memory").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM examples").fetchone()[0] == 0
+    later = _add(conn, acc, _days_ago(2), -27.0, PP, "1049900000003 PP.5555.PP PAYPAL")
+    engine.categorize(conn, "1 = 1")
+    for tx in (other, masked, later):
+        assert _category(conn, tx) != "Gaming"
+        assert conn.execute("SELECT needs_review FROM transactions WHERE id = ?", (tx,)).fetchone()[0] == 1
+
+
+def test_paypal_same_amount_is_suggested(conn):
+    """The same amount through PayPal again is offered as a guess the user confirms, not decided."""
+    acc = _account(conn)
+    first = _add(conn, acc, _days_ago(40), -12.99, PP, "XXX")
+    engine.categorize(conn)
+    _sort_by_hand(conn, first, "Streaming")
+    again = _add(conn, acc, _days_ago(9), -12.99, PP, "XXX")
+    different = _add(conn, acc, _days_ago(8), -13.99, PP, "XXX")
+    engine.categorize(conn)
+    assert _category(conn, again) == "Streaming"
+    row = conn.execute("SELECT needs_review, cat_source FROM transactions WHERE id = ?", (again,)).fetchone()
+    assert tuple(row) == (1, "model")
+    assert _category(conn, different) is None
+
+
+def test_paypal_with_shop_still_learns(conn):
+    acc = _account(conn)
+    a = _add(conn, acc, _days_ago(30), -20.0, PP, "PP.5555.PP . Nordwind Games, Ihr Einkauf bei Nordwind Games")
+    b = _add(conn, acc, _days_ago(5), -5.0, PP, "PP.5555.PP . Nordwind Games, Ihr Einkauf bei Nordwind Games")
+    c = _add(conn, acc, _days_ago(4), -7.0, PP, "XXX")
+    engine.categorize(conn)
+    assert _sort_by_hand(conn, a, "Gaming") == 1
+    assert _category(conn, b) == "Gaming"
+    assert _category(conn, c) != "Gaming"
+
+
+def test_star_names_the_shop():
+    tx = {"counterparty": "PAYPAL *BEISPIELSHOP", "purpose": ""}
+    assert engine.merchant_key(tx) == "BEISPIELSHOP"
+    assert not engine.hidden_shop_service(tx)
+    assert engine.hidden_shop_service({"counterparty": PP, "purpose": "XXX"}) == "PAYPAL"
+    assert engine.hidden_shop_service({"counterparty": "Klarna Bank AB", "purpose": "Bestellung 4711"}) == "KLARNA"
+
+
+def test_old_paypal_learning_is_undone(conn):
+    """Installs that learned "PayPal" as a merchant before get those payments sorted again, once."""
+    acc = _account(conn)
+    mine = _add(conn, acc, _days_ago(20), -9.5, PP, "XXX")
+    spread = _add(conn, acc, _days_ago(10), -60.0, PP, "XXX")
+    gaming = conn.execute("SELECT id FROM categories WHERE name = 'Gaming'").fetchone()[0]
+    key = engine.merchant_key({"counterparty": PP, "purpose": "XXX"})
+    conn.execute("UPDATE transactions SET category_id = ?, cat_source = 'user' WHERE id = ?", (gaming, mine))
+    conn.execute("UPDATE transactions SET category_id = ?, cat_source = 'memory' WHERE id = ?", (gaming, spread))
+    conn.execute("INSERT INTO merchant_memory (key, category_id, hits, updated_at) VALUES (?, ?, 1, '')", (key, gaming))
+    assert engine.untangle_hidden_shops(conn) == 1
+    assert _category(conn, mine) == "Gaming"
+    assert _category(conn, spread) is None
+    assert conn.execute("SELECT COUNT(*) FROM merchant_memory").fetchone()[0] == 0

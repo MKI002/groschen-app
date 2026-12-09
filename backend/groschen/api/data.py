@@ -171,6 +171,9 @@ def get_transactions(
         it["detail"] = names.display_detail(it)
         it["counts_for"] = moved.get(it["id"])
         it["subscription"] = sub_marks.get(engine.merchant_key(it))
+        # Paid through PayPal (or Klarna ...) without the shop named: its category is set for it alone.
+        service = engine.hidden_shop_service(it)
+        it["hidden_shop"] = ("PayPal" if service == "PAYPAL" else service.title()) if service else None
     return {
         "items": items,
         "total": total,

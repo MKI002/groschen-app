@@ -99,6 +99,8 @@ PLAIN_TEXTS = {
     "gutschrift", "dauerauftrag", "gehalt/rente", "lohn/gehalt", "retoure", "rücküberweisung", "sepa-überweisung",
 }  # fmt: skip
 PAYPAL_SHOP = re.compile(r"(?:Ihr Einkauf bei|Einkauf bei|purchase at)\s+([^,;]+)", re.IGNORECASE)
+# Card statements outside Germany name the shop after a star: "PAYPAL *BEISPIELSHOP", "KLARNA* NORDWIND".
+STAR_SHOP = re.compile(r"\b(?:PAYPAL|KLARNA)\s?\*\s?([^*,;]{2,})", re.IGNORECASE)
 # ING card payments: "NR XXXX 1234 MUSTERSTADT DE KAUFUMSATZ 02.10 5,80 121357 ARN7400000… Google Pay".
 # The bank sync joins the text's lines without spaces, so every space here is optional.
 CARD_TEXT = re.compile(r"^NR\s?[X\d]{4}\s?\d{4}\s+(?P<where>.*?)\s?KAUFUMSATZ", re.IGNORECASE | re.DOTALL)
@@ -222,19 +224,28 @@ def _paypal_shop(purpose: str) -> str:
     return shop
 
 
+def shop_behind(tx: dict) -> str:
+    """The shop a payment service (PayPal, Klarna) paid, as the bank text names it. Empty when it doesn't."""
+    purpose = (tx.get("purpose") or "").strip()
+    shop = _paypal_shop(purpose)
+    if not shop:
+        m = STAR_SHOP.search(tx.get("counterparty") or "") or STAR_SHOP.search(purpose)
+        shop = m.group(1) if m else ""
+    return shop.strip(" .")
+
+
 def display_name(tx: dict) -> str:
     """The name lists show for a booking: the cleaned payee, the shop behind PayPal, or what was booked."""
     cp = (tx.get("counterparty") or "").strip()
-    purpose = (tx.get("purpose") or "").strip()
     if cp and "PAYPAL" in cp.upper():
-        shop = clean(_paypal_shop(purpose))
+        shop = clean(shop_behind(tx))
         return shop or "PayPal"
     if cp:
         return clean(cp)
     booking = (tx.get("booking_text") or "").strip()
     if booking and booking.lower() not in PLAIN_TEXTS:
         return booking[:60]
-    return (purpose or booking or "Unknown")[:60]
+    return ((tx.get("purpose") or "").strip() or booking or "Unknown")[:60]
 
 
 def name_key(name: str) -> str:
