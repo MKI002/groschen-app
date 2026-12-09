@@ -335,6 +335,7 @@ export const en = {
   "tx.needsReview": "Needs review",
   "tx.uncategorized": "Uncategorized",
   "tx.similar": "Use this category for every transaction from this merchant",
+  "tx.hiddenShop": "The bank doesn't say which shop this was, so only this payment changes. Next time the same amount goes through {service}, Groschen suggests this category.",
   "tx.note": "Note",
   "logo.change": "Change logo",
   "logo.changeFor": "Change the logo of {merchant}",

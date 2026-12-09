@@ -39,6 +39,12 @@ SHARE_DAYS = 30  # a friend's share of a bill they didn't pay themselves comes b
 SHARES = range(1, 7)  # money back can be a whole payment or its half, third ... sixth
 # Categories of money moved rather than spent: nothing comes "back" for them.
 NOT_PAYMENTS = {"Savings", "Investments", "Credit card payment"}
+# Payment services that pay many different shops for the user. Without the shop's name in the bank
+# text, one of their payments says nothing about what was bought: a coffee, a game, a sofa.
+SERVICE_RE = re.compile(
+    r"\b(PAYPAL|KLARNA|RATEPAY|RIVERTY|AFTERPAY|SECUPAY|BILLPAY|UNZER|COMPUTOP|PAYONE|MOLLIE|ADYEN|SCALAPAY|SEZZLE|AFFIRM)\b"
+)
+SAME_AMOUNT_DAYS = 400  # a payment through a service the user sorted this long ago still suggests its category
 _COMPILED = [(re.compile(p), cat, sign) for p, cat, sign in MERCHANTS]
 # Words in a name that don't tell people apart.
 _NAME_FILLERS = {"DR", "PROF", "HERR", "FRAU", "DIPL", "ING", "MED", "UND", "JUN", "SEN"}
@@ -163,14 +169,31 @@ def merchant_key(tx: dict) -> str:
 def _spaced_key(tx: dict) -> str:
     cp = (tx.get("counterparty") or "").strip()
     purpose = (tx.get("purpose") or "").strip()
-    if "PAYPAL" in cp.upper() or not cp:
+    if "PAYPAL" in cp.upper() or not cp or names.STAR_SHOP.search(cp):
         m = re.search(r"(?:Ihr Einkauf bei|Einkauf bei|purchase at)\s+([^,;]+)", purpose, re.IGNORECASE)
         if m:
             return _clean(m.group(1))
+        if star := names.STAR_SHOP.search(cp) or names.STAR_SHOP.search(purpose):
+            return _clean(star.group(1))
         if "PAYPAL" in cp.upper():
             return "PAYPAL " + _clean(re.sub(r"\d+", " ", purpose))[:40]
         return _clean(purpose)
     return _clean(cp)
+
+
+def hidden_shop_service(tx: dict) -> str:
+    """The payment service (PAYPAL, KLARNA ...) when a payment went through one and the bank text doesn't
+    name the shop behind it. Empty otherwise.
+
+    Such payments share no merchant: sorting one of them must not sort the others, and the model learns
+    nothing from their text. What Groschen can still go by is the amount (see Categorizer.same_amount).
+    """
+    m = SERVICE_RE.search((tx.get("counterparty") or "").upper())
+    if not m or names.shop_behind(tx):
+        return ""
+    if vendors.named_shop(tx_text(tx).upper(), (tx.get("counterparty"),)):
+        return ""  # "Klarna ... Zalando": the shop is in there after all
+    return m.group(1)
 
 
 def _norm_iban(iban: str | None) -> str:
@@ -193,6 +216,25 @@ class Categorizer:
         self.holders = [h for h in map(name_tokens, settings.get(conn, "holder_names") or []) if len(h) >= 2]
         self.mode = settings.get(conn, "categorizer")
         self.review_uncertain = bool(settings.get(conn, "review_uncertain"))
+        self._amounts: dict[tuple[str, float], int] | None = None
+
+    def same_amount(self, service: str, amount: float) -> int | None:
+        """The category the user gave the last payment of exactly this amount through the same service
+        without a shop named (a monthly 9.99 through PayPal is likely the same thing again)."""
+        if self._amounts is None:
+            since = (dt.date.today() - dt.timedelta(days=SAME_AMOUNT_DAYS)).isoformat()
+            self._amounts = {}
+            for t in db.rows(
+                self.conn.execute(
+                    "SELECT amount, counterparty, purpose, booking_text, category_id FROM transactions "
+                    "WHERE cat_source = 'user' AND category_id IS NOT NULL AND amount < 0 AND date >= ? "
+                    "ORDER BY date, id",
+                    (since,),
+                )
+            ):
+                if svc := hidden_shop_service(t):
+                    self._amounts[(svc, round(t["amount"], 2))] = t["category_id"]
+        return self._amounts.get((service, round(amount, 2)))
 
     def _cat(self, name: str) -> int | None:
         c = self.by_name.get(name)
@@ -237,8 +279,12 @@ class Categorizer:
             name = transfer_category(kinds, upper)
             return Guess(self._cat(name) or self._cat("Own transfers"), "transfer", 1.0, False)
 
+        service = hidden_shop_service(tx)
+        if service and amount < 0 and (cat := self.same_amount(service, amount)):
+            # Only a guess: the same amount through PayPal can still be another shop. The user confirms it.
+            return Guess(cat, "model", 0.6, True)
         key = merchant_key(tx)
-        if key and key in self.memory and self._sign_ok(self.memory[key], amount):
+        if not service and key and key in self.memory and self._sign_ok(self.memory[key], amount):
             return Guess(self.memory[key], "memory", 0.95, False)
 
         # The ING export has no IBANs, so a transfer to the Extra-Konto (or to an account at another
@@ -334,6 +380,10 @@ class Categorizer:
 
     def classify_many(self, txs: list[dict]) -> list[Guess]:
         results: list[Guess | None] = [self.quick(t) for t in txs]
+        for i, g in enumerate(results):
+            if g is None and hidden_shop_service(txs[i]):
+                # Nothing in the text to compare: the user says what it was.
+                results[i] = Guess(None, None, 0.0, True)
         pending = [i for i, g in enumerate(results) if g is None]
         if pending:
             if self.mode == "model":
@@ -628,8 +678,8 @@ def reapply_quick(conn) -> int:
                 orphans.append(tx["id"])
             continue
         conn.execute(
-            "UPDATE transactions SET category_id = ?, cat_source = ?, confidence = ?, needs_review = 0 WHERE id = ?",
-            (g.category_id, g.source, g.confidence, tx["id"]),
+            "UPDATE transactions SET category_id = ?, cat_source = ?, confidence = ?, needs_review = ? WHERE id = ?",
+            (g.category_id, g.source, g.confidence, int(g.needs_review), tx["id"]),
         )
         changed += 1
     if orphans:
@@ -643,8 +693,8 @@ def reapply_quick(conn) -> int:
 
 def learn(conn, tx: dict, category_id: int | None) -> None:
     """Remember a correction: the merchant goes into memory and the text becomes a model example."""
-    if category_id is None:
-        return
+    if category_id is None or hidden_shop_service(tx):
+        return  # a PayPal payment that doesn't say where it went teaches nothing about the next one
     key = merchant_key(tx)
     if key:
         conn.execute(
@@ -660,6 +710,8 @@ def learn(conn, tx: dict, category_id: int | None) -> None:
 
 def apply_to_same_merchant(conn, tx: dict, category_id: int | None) -> int:
     """After a correction, give the same category to other transactions from that merchant."""
+    if hidden_shop_service(tx):
+        return 0  # every PayPal payment without a shop would count as "that merchant"
     return apply_to_merchant(conn, merchant_key(tx), category_id, skip_id=tx.get("id") or 0)
 
 
@@ -739,6 +791,40 @@ def forget(conn, key: str) -> int:
         return 0
     marks = ",".join("?" * len(ids))
     conn.execute(f"UPDATE transactions SET category_id = NULL, cat_source = NULL WHERE id IN ({marks})", ids)
+    return categorize(conn, f"id IN ({marks})", tuple(ids))
+
+
+def untangle_hidden_shops(conn) -> int:
+    """Once: undo what was learned from payments through PayPal (or Klarna ...) that don't name the shop.
+
+    Before, sorting one of them taught "PayPal" as a merchant, so the category could reach every other
+    such payment and every new one. Those learned entries and model examples go, and the payments that
+    only got their category from such a learned entry are sorted again (most then wait in the review list). The user's
+    own choices stay. Returns how many payments were sorted again.
+    """
+    txs = [
+        t
+        for t in db.rows(
+            conn.execute(
+                "SELECT id, amount, counterparty, purpose, booking_text, cat_source FROM transactions "
+                "WHERE counterparty IS NOT NULL AND counterparty != ''"
+            )
+        )
+        if hidden_shop_service(t)
+    ]
+    if not txs:
+        return 0
+    for key in {merchant_key(t) for t in txs} - {""}:
+        conn.execute("DELETE FROM merchant_memory WHERE key = ?", (key,))
+    for text in {tx_text(t)[:160] for t in txs} - {""}:
+        conn.execute("DELETE FROM examples WHERE text = ?", (text,))
+    ids = [t["id"] for t in txs if t["cat_source"] == "memory"]
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    conn.execute(
+        f"UPDATE transactions SET category_id = NULL, cat_source = NULL, confidence = NULL WHERE id IN ({marks})", ids
+    )
     return categorize(conn, f"id IN ({marks})", tuple(ids))
 
 

@@ -395,6 +395,10 @@ def init() -> None:
             engine.migrate_merchant_keys(conn)
             conn.execute("INSERT INTO meta (key, value) VALUES ('merchant_keys', '2')")
             stale = stale or known is not None
+        if conn.execute("SELECT 1 FROM meta WHERE key = 'hidden_shops'").fetchone() is None:
+            # Payments through PayPal without the shop's name stopped counting as one merchant.
+            engine.untangle_hidden_shops(conn)
+            conn.execute("INSERT INTO meta (key, value) VALUES ('hidden_shops', '1')")
         if upgrade_categories(conn) or stale:
             # New built-in categories or merchants: sort the existing bookings again (never the user's own choices).
             engine.reapply_quick(conn)

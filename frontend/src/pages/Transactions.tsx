@@ -127,7 +127,7 @@ export function EditTx({ tx, onClose, onSaved }: { tx: Tx; onClose: () => void; 
       actions={
         <>
           {/* Next to Save, where it is seen on every screen size before a pick changes every transaction from this merchant. */}
-          {!backFor && (
+          {!backFor && !tx.hidden_shop && (
             <div className="setrow tight act-switch">
               <span>{t("tx.similar")}</span>
               <Switch checked={similar} onChange={setSimilar} label={t("tx.similar")} />
@@ -197,6 +197,7 @@ export function EditTx({ tx, onClose, onSaved }: { tx: Tx; onClose: () => void; 
             <span className="label">{t("tx.category")}</span>
             <CategoryPicker value={cat} onPick={setCat} amount={tx.amount} />
           </div>
+          {tx.hidden_shop && <p className="why moved">{t("tx.hiddenShop", { service: tx.hidden_shop })}</p>}
           <div className="setrow tight">
             <span>{t("tx.sub")}</span>
             <Seg<"auto" | "yes" | "no">
