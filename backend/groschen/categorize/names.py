@@ -98,7 +98,18 @@ PLAIN_TEXTS = {
     "überweisung", "ueberweisung", "echtzeitüberweisung", "echtzeitueberweisung", "lastschrift", "basislastschrift",
     "gutschrift", "dauerauftrag", "gehalt/rente", "lohn/gehalt", "retoure", "rücküberweisung", "sepa-überweisung",
 }  # fmt: skip
-PAYPAL_SHOP = re.compile(r"(?:Ihr Einkauf bei|Einkauf bei|purchase at)\s+([^,;]+)", re.IGNORECASE)
+
+
+def _loose(phrase: str) -> str:
+    """A regex for a phrase that banks may break anywhere: "Ihr Ei nkauf bei", "Ihr E inkauf bei"."""
+    return r"\s+".join(r"\s?".join(map(re.escape, word)) for word in phrase.split())
+
+
+PAYPAL_SHOP = re.compile(
+    rf"(?:{_loose('Ihr Einkauf bei')}|{_loose('Einkauf bei')}|purchase at)\s+([^,;]*[^,;\s][^,;]*)", re.IGNORECASE
+)
+# PayPal's own company, written in every purpose: as the "shop" it means PayPal didn't say who was paid.
+PAYPAL_ITSELF = re.compile(r"^\W*PAY\s?PAL\b", re.IGNORECASE)
 # Card statements outside Germany name the shop after a star: "PAYPAL *BEISPIELSHOP", "KLARNA* NORDWIND".
 STAR_SHOP = re.compile(r"\b(?:PAYPAL|KLARNA)\s?\*\s?([^*,;]{2,})", re.IGNORECASE)
 # ING card payments: "NR XXXX 1234 MUSTERSTADT DE KAUFUMSATZ 02.10 5,80 121357 ARN7400000… Google Pay".
@@ -188,6 +199,9 @@ def display_detail(tx: dict) -> str:
     purpose = " ".join((tx.get("purpose") or "").split())
     if not purpose:
         return ""
+    if "PAYPAL" in (tx.get("counterparty") or "").upper():
+        # PayPal's text is a reference, PayPal's own name and the shop, which the name shows already.
+        return ""
     card = CARD_TEXT.match(purpose)
     if card:
         return _card_detail(card, purpose)
@@ -212,6 +226,8 @@ def _paypal_shop(purpose: str) -> str:
     if not m:
         return ""
     shop = m.group(1).strip()
+    if PAYPAL_ITSELF.match(shop):
+        return ""
     key = name_key(shop)
     before = text[: m.start()].rstrip(" ,;")
     if key:
