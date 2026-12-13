@@ -399,6 +399,10 @@ def init() -> None:
             # Payments through PayPal without the shop's name stopped counting as one merchant.
             engine.untangle_hidden_shops(conn)
             conn.execute("INSERT INTO meta (key, value) VALUES ('hidden_shops', '1')")
+        if conn.execute("SELECT 1 FROM meta WHERE key = 'hidden_shops_default'").fetchone() is None:
+            # Such payments stopped waiting for review: same amount as before, else online shopping.
+            engine.resort_hidden_shops(conn)
+            conn.execute("INSERT INTO meta (key, value) VALUES ('hidden_shops_default', '1')")
         if upgrade_categories(conn) or stale:
             # New built-in categories or merchants: sort the existing bookings again (never the user's own choices).
             engine.reapply_quick(conn)

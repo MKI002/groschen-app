@@ -337,7 +337,7 @@ export const de: Record<Key, string> = {
   "tx.needsReview": "Zu prüfen",
   "tx.uncategorized": "Ohne Kategorie",
   "tx.similar": "Diese Kategorie für alle Umsätze dieses Händlers verwenden",
-  "tx.hiddenShop": "Die Bank nennt den Shop dahinter nicht, deshalb ändert sich nur diese Zahlung. Geht derselbe Betrag wieder über {service}, schlägt Groschen diese Kategorie vor.",
+  "tx.hiddenShop": "Die Bank nennt den Shop nicht, deshalb ändert sich nur diese Zahlung. Groschen sortiert solche Zahlungen unter Online-Shopping, und derselbe Betrag über {service} bekommt künftig die Kategorie, die du hier wählst.",
   "tx.note": "Notiz",
   "logo.change": "Logo ändern",
   "logo.changeFor": "Logo von {merchant} ändern",

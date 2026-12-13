@@ -215,12 +215,12 @@ def test_paypal_without_shop_is_sorted_alone(conn):
     later = _add(conn, acc, _days_ago(2), -27.0, PP, "1049900000003 PP.5555.PP PAYPAL")
     engine.categorize(conn, "1 = 1")
     for tx in (other, masked, later):
-        assert _category(conn, tx) != "Gaming"
-        assert conn.execute("SELECT needs_review FROM transactions WHERE id = ?", (tx,)).fetchone()[0] == 1
+        assert _category(conn, tx) == "Online shopping"
+        assert conn.execute("SELECT needs_review FROM transactions WHERE id = ?", (tx,)).fetchone()[0] == 0
 
 
 def test_paypal_same_amount_is_suggested(conn):
-    """The same amount through PayPal again is offered as a guess the user confirms, not decided."""
+    """The same amount through PayPal again gets the category the user gave it before."""
     acc = _account(conn)
     first = _add(conn, acc, _days_ago(40), -12.99, PP, "XXX")
     engine.categorize(conn)
@@ -230,8 +230,8 @@ def test_paypal_same_amount_is_suggested(conn):
     engine.categorize(conn)
     assert _category(conn, again) == "Streaming"
     row = conn.execute("SELECT needs_review, cat_source FROM transactions WHERE id = ?", (again,)).fetchone()
-    assert tuple(row) == (1, "model")
-    assert _category(conn, different) is None
+    assert tuple(row) == (0, "model")
+    assert _category(conn, different) == "Online shopping"
 
 
 def test_paypal_with_shop_still_learns(conn):
@@ -265,5 +265,31 @@ def test_old_paypal_learning_is_undone(conn):
     conn.execute("INSERT INTO merchant_memory (key, category_id, hits, updated_at) VALUES (?, ?, 1, '')", (key, gaming))
     assert engine.untangle_hidden_shops(conn) == 1
     assert _category(conn, mine) == "Gaming"
-    assert _category(conn, spread) is None
+    assert _category(conn, spread) == "Online shopping"
     assert conn.execute("SELECT COUNT(*) FROM merchant_memory").fetchone()[0] == 0
+
+
+def test_paypal_text_broken_by_the_bank():
+    """Banks break PayPal's text anywhere; PayPal naming itself as the shop means no shop."""
+    from groschen.categorize import names
+
+    split = {"counterparty": PP, "purpose": "1040000000009 PP.5555.PP . Nordwind Games, Ihr Ei nkauf bei Nordwind Games"}
+    assert names.display_name(split) == "Nordwind Games"
+    assert names.display_detail(split) == ""
+    empty = {"counterparty": PP, "purpose": "1040000000010/PP.5555.PP/. , Ihr Ei nkauf bei"}
+    itself = {
+        "counterparty": PP,
+        "purpose": "1040000000011 PP.5555.PP . PayPal ( Europe) S.a r.l. et Cie, SCA, Ihr E inkauf bei PayPal (Europe) S.a r.l.",  # noqa: E501
+    }
+    for tx in (empty, itself):
+        assert names.display_name(tx) == "PayPal"
+        assert names.display_detail(tx) == ""
+        assert engine.hidden_shop_service(tx) == "PAYPAL"
+
+
+def test_waiting_paypal_payments_get_the_default(conn):
+    acc = _account(conn)
+    tx = _add(conn, acc, _days_ago(30), -15.0, PP, "1040000000012/PP.5555.PP/. , Ihr Einkauf bei")
+    conn.execute("UPDATE transactions SET category_id = NULL, cat_source = 'none', needs_review = 1 WHERE id = ?", (tx,))
+    assert engine.resort_hidden_shops(conn) == 1
+    assert _category(conn, tx) == "Online shopping"

@@ -170,9 +170,8 @@ def _spaced_key(tx: dict) -> str:
     cp = (tx.get("counterparty") or "").strip()
     purpose = (tx.get("purpose") or "").strip()
     if "PAYPAL" in cp.upper() or not cp or names.STAR_SHOP.search(cp):
-        m = re.search(r"(?:Ihr Einkauf bei|Einkauf bei|purchase at)\s+([^,;]+)", purpose, re.IGNORECASE)
-        if m:
-            return _clean(m.group(1))
+        if shop := names.shop_behind({"purpose": purpose}):
+            return _clean(shop)
         if star := names.STAR_SHOP.search(cp) or names.STAR_SHOP.search(purpose):
             return _clean(star.group(1))
         if "PAYPAL" in cp.upper():
@@ -280,9 +279,14 @@ class Categorizer:
             return Guess(self._cat(name) or self._cat("Own transfers"), "transfer", 1.0, False)
 
         service = hidden_shop_service(tx)
-        if service and amount < 0 and (cat := self.same_amount(service, amount)):
-            # Only a guess: the same amount through PayPal can still be another shop. The user confirms it.
-            return Guess(cat, "model", 0.6, True)
+        if service and amount < 0:
+            # The same amount through PayPal again is likely the same thing (a monthly subscription);
+            # anything else bought through it is filed as online shopping. Both stay out of the review
+            # list: nothing more can be learned, and the user changes one payment where it's wrong.
+            if cat := self.same_amount(service, amount):
+                return Guess(cat, "model", 0.6, False)
+            if cat := self._cat("Online shopping"):
+                return Guess(cat, "dict", 0.5, False)
         key = merchant_key(tx)
         if not service and key and key in self.memory and self._sign_ok(self.memory[key], amount):
             return Guess(self.memory[key], "memory", 0.95, False)
@@ -825,6 +829,25 @@ def untangle_hidden_shops(conn) -> int:
     conn.execute(
         f"UPDATE transactions SET category_id = NULL, cat_source = NULL, confidence = NULL WHERE id IN ({marks})", ids
     )
+    return categorize(conn, f"id IN ({marks})", tuple(ids))
+
+
+def resort_hidden_shops(conn) -> int:
+    """Once: payments through PayPal without a shop that wait in the review list get the default now."""
+    ids = [
+        t["id"]
+        for t in db.rows(
+            conn.execute(
+                "SELECT id, amount, counterparty, purpose, booking_text FROM transactions "
+                "WHERE amount < 0 AND (cat_source IS NULL OR cat_source IN ('none', 'model', 'memory', 'dict'))"
+            )
+        )
+        if hidden_shop_service(t)
+    ]
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    conn.execute(f"UPDATE transactions SET category_id = NULL, cat_source = NULL WHERE id IN ({marks})", ids)
     return categorize(conn, f"id IN ({marks})", tuple(ids))
 
 
