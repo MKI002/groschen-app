@@ -135,8 +135,10 @@ export function DepotChart({ days, zoom }: { days: DayPoint[]; zoom: Zoom }) {
 
   // Bars wide enough carry their own amount; without any, a small scale beside them does.
   const barFits = (x: Bucket) => {
-    const w = X(x.i1) - X(x.i0 - 1), inset = Math.min(3, w * 0.18);
-    return labels && Math.abs(x.gain) >= 0.5 && bars.length <= 24 && w - 2 * inset >= signedShort(x.gain).length * 6.4 + 6;
+    // The label may be wider than the bar itself: it only has to fit the bar's slot, so a three-digit
+    // amount ("+163 €") shows under the same bars as a two-digit one.
+    const w = X(x.i1) - X(x.i0 - 1);
+    return labels && Math.abs(x.gain) >= 0.5 && bars.length <= 24 && w - 2 >= signedShort(x.gain).length * 6.2 + 2;
   };
   const sideScale = bars.length > 0 && !bars.some(barFits);
 
