@@ -1,9 +1,12 @@
+import datetime as dt
+
 import pytest
 from fastapi.testclient import TestClient
 from test_categorize import _account, _add
 
 from groschen.analytics import portfolio
 from groschen.api import auth
+from groschen.bank import store
 from groschen.main import create_app
 
 
@@ -71,8 +74,6 @@ def test_payments_api(conn, bookings):
 
 
 def test_daily_values_follow_the_price_every_day(conn):
-    import datetime as dt
-
     acc = _account(conn)
     depot = _account(conn, "Depot", "DE00500105170000000099", kind="depot")
     isin = "IE00BK5BQT80"
@@ -100,8 +101,6 @@ def test_daily_values_follow_the_price_every_day(conn):
 
 
 def test_daily_values_per_etf_add_up_to_the_depot(conn):
-    import datetime as dt
-
     acc = _account(conn)
     depot = _account(conn, "Depot", "DE00500105170000000099", kind="depot")
     world, em = "IE00BK5BQT80", "IE00BKM4GZ66"
@@ -131,3 +130,60 @@ def test_daily_values_per_etf_add_up_to_the_depot(conn):
     assert by[world][-1][1] == 1000 and by[em][-1][1] == 300
     before = next(i for i, d in enumerate(days) if d["date"] == "2026-09-14")
     assert by[em][before] == [0, 0]  # nothing in the second ETF before its first buy
+
+
+ETF = "IE00BK5BQT80"
+
+
+def _depot_days(conn, days, price=100.0):
+    """A depot recorded on each day with that many units, always at the same price."""
+    depot = _account(conn, "Depot", "DE00500105170000000099", kind="depot")
+    for date, pieces in days.items():
+        holding = {"isin": ETF, "name": "ETF", "pieces": pieces, "price": price, "value": pieces * price}
+        store.save_holdings(conn, depot, [holding], today=date)
+    conn.commit()
+
+
+def _gains(conn, today):
+    """What each day's bar shows: the change in value minus the money paid in."""
+    days = portfolio.daily_values(conn, portfolio.contributions(conn), dt.date.fromisoformat(today))
+    pairs = zip(days, days[1:])
+    return {b["date"]: round(b["value"] - a["value"] - (b["paid_in"] - a["paid_in"]), 2) for a, b in pairs}
+
+
+@pytest.mark.parametrize("booked", ["2026-05-05", "2026-05-06", "2026-05-07", "2026-05-08"])
+@pytest.mark.parametrize("purpose", [f"WP-ABRECHNUNG 1 KAUF {ETF}", "WERTPAPIERKAUF"])
+def test_a_payment_is_never_a_gain_or_loss_whichever_day_the_bank_books_it(conn, booked, purpose):
+    # The units arrive on 7 May; the bank account books the money before, on or after that day.
+    _add(conn, _account(conn), booked, -500.0, "Bank", purpose, "Lastschrift")
+    _depot_days(conn, {"2026-05-04": 20, "2026-05-05": 20, "2026-05-06": 20, "2026-05-07": 25, "2026-05-08": 25})
+    assert set(_gains(conn, "2026-05-08").values()) == {0}
+
+
+def test_fees_and_several_payments_on_one_day(conn):
+    acc = _account(conn)
+    _add(conn, acc, "2026-05-05", -505.0, "Bank", f"WP-ABRECHNUNG 1 KAUF {ETF}", "Lastschrift")
+    _add(conn, acc, "2026-05-05", -20.0, "Bank", f"WP-ABRECHNUNG 2 KAUF {ETF}", "Lastschrift")
+    _depot_days(conn, {"2026-05-04": 20, "2026-05-05": 20, "2026-05-06": 25.2, "2026-05-07": 25.2})
+    assert _gains(conn, "2026-05-07") == {"2026-05-05": 0, "2026-05-06": -5, "2026-05-07": 0}  # only the fee
+
+
+def test_a_sale_is_not_a_loss(conn):
+    _add(conn, _account(conn), "2026-05-07", 500.0, "Bank", f"WP-ABRECHNUNG 3 VERKAUF {ETF}", "Gutschrift")
+    _depot_days(conn, {"2026-05-05": 20, "2026-05-06": 15, "2026-05-07": 15, "2026-05-08": 15})
+    assert set(_gains(conn, "2026-05-08").values()) == {0}
+
+
+def test_money_on_its_way_waits_a_week_for_its_units(conn):
+    _add(conn, _account(conn), "2026-05-05", -500.0, "Bank", f"WP-ABRECHNUNG 1 KAUF {ETF}", "Lastschrift")
+    _depot_days(conn, {"2026-05-04": 20, "2026-05-05": 20, "2026-05-06": 20})
+    flows = portfolio.contributions(conn)
+    assert portfolio.settled(conn, flows, dt.date(2026, 5, 6)) == []
+    assert portfolio.settled(conn, flows, dt.date(2026, 5, 20)) == flows  # never came: counted as booked
+
+
+def test_a_month_ending_between_payment_and_units(conn):
+    _add(conn, _account(conn), "2026-04-30", -500.0, "Bank", f"WP-ABRECHNUNG 1 KAUF {ETF}", "Lastschrift")
+    _depot_days(conn, {"2026-04-29": 20, "2026-04-30": 20, "2026-05-04": 25})
+    series = {m["month"]: m for m in portfolio.overview(conn, dt.date(2026, 5, 4))["series"]}
+    assert series["2026-04"]["paid_in"] == 0 and series["2026-05"]["paid_in"] == 500

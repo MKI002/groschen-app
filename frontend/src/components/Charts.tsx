@@ -30,7 +30,8 @@ export function niceScale(min: number, max: number, target = 5) {
 export const kEur = (v: number, d = 1) => {
   if (v === 0) return "0";
   const shown = Math.abs(v) >= 1000 ? `${num(v / 1000, Math.abs(v) % 1000 === 0 ? 0 : Math.abs(v) % 100 === 0 ? 1 : d)}k` : num(v, 0);
-  const n = amountsHidden() ? nines(shown) : shown;
+  // Hidden, the k becomes one more blurred digit: left readable, it would tell the thousands.
+  const n = amountsHidden() ? nines(shown.replace("k", "9")) : shown;
   return withSign(n);
 };
 
