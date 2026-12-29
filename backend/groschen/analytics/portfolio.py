@@ -181,7 +181,7 @@ def monthly_values(conn, months: list[str], today: dt.date) -> dict[str, dict[in
     snap_dates = sorted(snaps)
     holdings = db.rows(conn.execute("SELECT account_id, isin, pieces, value FROM holdings"))
     prices = Prices(conn)
-    flows = contributions(conn)
+    flows = settled(conn, contributions(conn), today)
     out: dict[str, dict[int, float]] = {}
     for m in months:
         end = min(common.month_end(m), today.isoformat())
@@ -210,7 +210,7 @@ def _reconstruct(holdings: list[dict], flows: list[dict], prices: Prices, date: 
             share = f["amount"] if f["isin"] == h["isin"] else (f["amount"] * weight if f["isin"] is None else 0.0)
             if not share:
                 continue
-            p = prices.at(h["isin"], f["date"])
+            p = prices.at(h["isin"], f.get("booked", f["date"]))
             if p is None:
                 return None
             pieces -= share / p
@@ -219,6 +219,85 @@ def _reconstruct(holdings: list[dict], flows: list[dict], prices: Prices, date: 
             return None
         per_account[h["account_id"]] = per_account.get(h["account_id"], 0.0) + max(pieces, 0.0) * price
     return per_account
+
+
+# How many days a depot may show new units before or after the payment is booked on the bank account.
+UNITS_EARLY = 5
+UNITS_LATE = 7
+
+
+def _unit_changes(conn, today: dt.date) -> tuple[str | None, list[dict]]:
+    """Units that came or went between two recorded days: the first recorded day, and every change
+    as {isin, after, date, worth, taken}: held on date but not yet on after, worth its price then.
+    taken is how much of that payments have been matched to."""
+    recorded: dict[int, dict[str, dict[str, tuple[float, float]]]] = {}
+    for r in conn.execute(
+        "SELECT date, account_id, isin, pieces, value FROM holding_history WHERE date <= ? ORDER BY date",
+        (today.isoformat(),),
+    ):
+        recorded.setdefault(r["account_id"], {}).setdefault(r["date"], {})[r["isin"]] = (r["pieces"], r["value"])
+    changes = []
+    for days in recorded.values():
+        dates = list(days)
+        for after, date in zip(dates, dates[1:]):
+            for isin in sorted(days[after].keys() | days[date].keys()):
+                old, now = days[after].get(isin, (0.0, 0.0)), days[date].get(isin, (0.0, 0.0))
+                pieces, value = now if now[0] else old
+                if abs(now[0] - old[0]) < 1e-6 or not pieces:
+                    continue
+                worth = (now[0] - old[0]) * value / pieces
+                changes.append({"isin": isin, "after": after, "date": date, "worth": worth, "taken": 0.0})
+    return min((next(iter(days)) for days in recorded.values()), default=None), changes
+
+
+def settled(conn, flows: list[dict], today: dt.date) -> list[dict]:
+    """The payments, each dated on the day its units show up in the depot.
+
+    The bank account and the depot rarely book a purchase on the same day. Counted on the bank
+    account's day, the money reads as a loss until the units arrive, and the units then read as a
+    gain. A payment whose units haven't arrived yet is left out until they do (for a week at most).
+    Payments the recorded days say nothing about keep their date; moved ones keep the bank
+    account's day as booked.
+    """
+    first, changes = _unit_changes(conn, today)
+    if not first:
+        return flows
+
+    def days_off(change: dict, date: str) -> int | None:
+        """How far the change is from the payment: 0 when it happened around it, None when too far."""
+        if change["after"] < date <= change["date"]:
+            return 0
+        late = change["after"] >= date
+        gap = abs((dt.date.fromisoformat(change["after" if late else "date"]) - dt.date.fromisoformat(date)).days)
+        return gap + 1 if gap <= (UNITS_LATE if late else UNITS_EARLY) else None
+
+    out = []
+    # Payments that name their ETF pick first, then large ones, so a small one doesn't take part of
+    # a large one's units.
+    for f in sorted(flows, key=lambda f: (f["isin"] is None, -abs(f["amount"]), f["date"])):
+        sign = 1 if f["amount"] > 0 else -1
+        options: dict[tuple[str, str], list[dict]] = {}
+        for c in changes:
+            if c["worth"] * sign > 0 and f["isin"] in (None, c["isin"]) and days_off(c, f["date"]) is not None:
+                options.setdefault((c["after"], c["date"]), []).append(c)
+        # Fees and the price of the day keep the units from being worth exactly what was paid. Units
+        # with room left for the payment come first, then ones it fits on top of what they already took.
+        paid, fits = abs(f["amount"]), []
+        for cs in options.values():
+            worth, taken = sum(abs(c["worth"]) for c in cs), sum(c["taken"] for c in cs)
+            if worth - taken >= paid * 0.85 or worth >= (taken + paid) * 0.97:
+                fits.append((worth - taken < paid * 0.85, days_off(cs[0], f["date"]), cs[0]["date"], worth, cs))
+        if fits:
+            *_, worth, best = min(fits, key=lambda x: x[:3])
+            for c in best:
+                c["taken"] += paid * abs(c["worth"]) / worth
+            out.append(f if days_off(best[0], f["date"]) == 0 else {**f, "date": best[0]["date"], "booked": f["date"]})
+            continue
+        waited = (today - dt.date.fromisoformat(f["date"])).days
+        if f["date"] > first and waited < UNITS_LATE:
+            continue  # on its way
+        out.append(f)
+    return sorted(out, key=lambda f: f["date"])
 
 
 MAX_DAILY_POINTS = 900
@@ -243,6 +322,7 @@ def daily_values(conn, flows: list[dict], today: dt.date, current: float | None 
     per_holding also returns each ETF's own value and money paid into it on the same days,
     {isin: [[value, paid_in], ...]}, so a period can be looked at ETF by ETF.
     """
+    flows = settled(conn, flows, today)
     snaps = {d: sum(v.values()) for d, v in _snapshot_totals(conn).items()}
     holdings = db.rows(conn.execute("SELECT account_id, isin, pieces, value FROM holdings"))
     starts = [d for d in (min(snaps, default=None), flows[0]["date"] if flows else None) if d]
@@ -261,7 +341,7 @@ def daily_values(conn, flows: list[dict], today: dt.date, current: float | None 
             share = f["amount"] if f["isin"] == h["isin"] else (f["amount"] * weight if f["isin"] is None else 0.0)
             if not share:
                 continue
-            p = prices.at(h["isin"], f["date"])
+            p = prices.at(h["isin"], f.get("booked", f["date"]))
             if p is None:
                 limit = f["date"]  # can't undo this purchase: no reconstruction on or before it
                 break
@@ -426,12 +506,13 @@ def overview(conn, today: dt.date | None = None) -> dict:
     )
     value = round(sum(h["value"] for h in holdings), 2)
     flows = contributions(conn)
+    arrived = settled(conn, flows, today)  # dated like the depot's values they are compared with
     has_cost = holdings and all(h["acquisition_price"] for h in holdings)
     for h in holdings:
         h["cost"] = round(h["pieces"] * h["acquisition_price"], 2) if h["acquisition_price"] else None
         h["share"] = h["value"] / value if value else 0
         h["plan"] = _plan_amount(flows, h["isin"], today)
-    paid_in = round(sum(h["cost"] for h in holdings), 2) if has_cost else round(sum(f["amount"] for f in flows), 2)
+    paid_in = round(sum(h["cost"] for h in holdings), 2) if has_cost else round(sum(f["amount"] for f in arrived), 2)
     paid_in_source = i18n.t("your bank's purchase prices") if has_cost else i18n.t("payments into your depot")
 
     first = conn.execute(
@@ -444,12 +525,12 @@ def overview(conn, today: dt.date | None = None) -> dict:
         invested = 0.0
         flow_idx = 0
         flows_by_month: dict[str, float] = {}
-        for f in flows:
+        for f in arrived:
             flows_by_month[f["date"][:7]] = flows_by_month.get(f["date"][:7], 0.0) + f["amount"]
         for m in months:
             end = common.month_end(m)
-            while flow_idx < len(flows) and flows[flow_idx]["date"] <= end:
-                invested += flows[flow_idx]["amount"]
+            while flow_idx < len(arrived) and arrived[flow_idx]["date"] <= end:
+                invested += arrived[flow_idx]["amount"]
                 flow_idx += 1
             if m in mv:
                 series.append({"month": m, "value": round(sum(mv[m].values()), 2), "paid_in": round(invested, 2)})
@@ -463,7 +544,7 @@ def overview(conn, today: dt.date | None = None) -> dict:
         start_month = series[0]["month"]
         start_date = dt.date.fromisoformat(common.month_end(start_month))
         xirr_flows.append((start_date, -series[0]["value"]))
-        for f in flows:
+        for f in arrived:
             d = dt.date.fromisoformat(f["date"])
             if d > start_date:
                 xirr_flows.append((d, -f["amount"]))
