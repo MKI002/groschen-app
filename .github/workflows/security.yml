@@ -53,7 +53,10 @@ jobs:
       - name: Python packages
         run: |
           python -m pip install pip-audit==2.10.1
-          pip-audit --requirement backend/requirements.txt --no-deps --disable-pip --strict
+          # GHSA-g75f-g53v-794x (bleach, no fixed version yet): only linkify(parse_email=True) is slow on
+          # crafted text. python-fints, the only user of bleach here, calls just clean(). Remove the
+          # exception once a fixed bleach is out.
+          pip-audit --requirement backend/requirements.txt --no-deps --disable-pip --strict --ignore-vuln GHSA-g75f-g53v-794x
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

@@ -118,6 +118,22 @@ def test_month_calendar(household, conn):
     assert [e["date"] for e in nov["entries"] if e["kind"] == "income"] == ["2026-11-26"]
 
 
+@pytest.mark.parametrize("payee", ["Kleingeld Plus - Sparen", "Alex Beispiel"])
+def test_round_ups_are_not_expected(household, conn, payee):
+    before = upcoming.available(conn, TODAY), upcoming.month_calendar(conn, "2026-10", TODAY)
+    for m in _months_back(4):
+        _tx(conn, household, m.replace(day=2), -0.4, payee, "Aus Kauf19,60. beiMUSTER* STREAM", "Savings")
+    after = upcoming.available(conn, TODAY), upcoming.month_calendar(conn, "2026-10", TODAY)
+    assert after == before
+
+
+def test_monthly_collected_round_ups_are_still_expected(household, conn):
+    for m in _months_back(4):
+        _tx(conn, household, m.replace(day=3), -20.0, "Kleingeld Plus", "Kleingeld Plus Investieren", "Investments")
+    names = [e["name"] for e in upcoming.month_calendar(conn, "2026-10", TODAY)["entries"] if e["kind"] == "transfer"]
+    assert len(names) == 2
+
+
 def test_duplicate_charge(household, conn):
     giro = household
     a = _tx(conn, giro, "2026-09-20", -49.99, "Zalando SE", "Bestellung 1", "Clothing")
