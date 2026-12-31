@@ -28,6 +28,13 @@ def _text(t: dict) -> str:
     return f"{t.get('counterparty') or ''} {t.get('purpose') or ''} {t.get('booking_text') or ''}".upper()
 
 
+def is_roundup(t: dict) -> bool:
+    """True for the cents rounded up from one purchase; whether it moved to an own account is up to the caller."""
+    from . import savings
+
+    return abs(t["amount"]) < ROUNDUP_MAX and bool(savings.ROUNDUP_RE.search(_text(t)))
+
+
 def annotate(conn, items: list[dict]) -> None:
     """Add `move` (where the money went, and the other side's booking) and `roundup` to each booking.
 
@@ -84,4 +91,4 @@ def annotate(conn, items: list[dict]) -> None:
         else:
             frm, to = None, here
         t["move"] = {"from": frm, "to": to, "mirror": other["id"] if other else None}
-        t["roundup"] = abs(t["amount"]) < ROUNDUP_MAX and bool(savings.ROUNDUP_RE.search(_text(t)))
+        t["roundup"] = is_roundup(t)

@@ -335,7 +335,9 @@ def test_moves_between_own_accounts_are_neither_spent_nor_earned(user, run_job, 
         other = by_id[mv["mirror"]]
         assert other["move"]["mirror"] == t["id"] and other["amount"] == -t["amount"]
     # A savings plan purchase leaves the Girokonto for the depot, which has no booking of it.
-    plan = next(t for t in page["items"] if t["category"] == "Investments")
+    # It is booked on the 1st, which the last 30 days miss on the 31st: look further back.
+    year = user.get("/api/transactions", params={"limit": 1000, "preset": "last12"}).json()
+    plan = next(t for t in year["items"] if t["category"] == "Investments")
     assert plan["move"] == {"from": "Girokonto", "to": "Direkt-Depot", "mirror": None} and not plan["roundup"]
     # Real spending and income have no move.
     assert all(t["move"] is None for t in page["items"] if t["category"] in ("Groceries", "Salary"))
