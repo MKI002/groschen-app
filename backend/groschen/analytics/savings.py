@@ -26,7 +26,8 @@ OLD = {"roundup": "plan"}  # choices saved before round-ups joined the savings p
 MAX_DAYS = 4
 
 # Round-up saving: ING Kleingeld Plus, and the same idea at other banks (Aufrunden, Round-ups, Spare change).
-ROUNDUP_RE = re.compile(r"KLEINGELD|AUFRUND|AUFGERUNDET|\bROUND[ -]?UP|SPARE CHANGE|KEEP THE CHANGE")
+# "Aus Kauf 19,60 bei ..." is how a round-up names the purchase it belongs to.
+ROUNDUP_RE = re.compile(r"KLEINGELD|\bAUS KAUF\s*\d|AUFRUND|AUFGERUNDET|\bROUND[ -]?UP|SPARE CHANGE|KEEP THE CHANGE")
 PLAN_RE = re.compile(r"SPARPLAN|DAUERAUFTRAG|SAVINGS PLAN")
 # A transfer whose text talks about investing, e.g. to an investment account at another bank.
 INVEST_RE = re.compile(r"INVEST|\bETFS?\b|\bDEPOT|AKTIE|BROKER|BOERSE|BÖRSE|WERTPAPIER")

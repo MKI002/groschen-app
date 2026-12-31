@@ -22,7 +22,7 @@ import statistics
 from .. import db, settings
 from ..categorize.engine import merchant_key
 from ..categorize.names import display_name
-from . import paydays, recurring
+from . import moves, paydays, recurring
 
 OVERDUE_DAYS = 4  # a charge this many days late (weekend, holiday) is still expected
 MAX_SPAN_DAYS = 62  # the payday bar covers at most this many days
@@ -54,11 +54,16 @@ def _transfer_key(tx: dict) -> str:
 
 
 def standing_transfers(conn, today: dt.date) -> list[dict]:
-    """Monthly transfers out of the Girokonto to own accounts or the depot (savings, savings plans)."""
+    """Monthly transfers out of the Girokonto to own accounts or the depot (savings, savings plans).
+
+    The round-up of a monthly subscription comes every month too, but it is a few cents that follow
+    the purchase, not an order: it is left out.
+    """
     since = (today - dt.timedelta(days=200)).isoformat()
     txs = db.rows(
         conn.execute(
-            "SELECT t.id, t.date, t.amount, t.counterparty, t.purpose, c.name AS category FROM transactions t "
+            "SELECT t.id, t.date, t.amount, t.counterparty, t.purpose, t.booking_text, c.name AS category "
+            "FROM transactions t "
             "JOIN accounts a ON a.id = t.account_id JOIN categories c ON c.id = t.category_id "
             "WHERE a.kind = 'checking' AND a.enabled = 1 AND a.fx_ok = 1 AND t.amount < 0 AND c.kind = 'transfer' "
             "AND t.date >= ? AND t.date <= ? ORDER BY t.date, t.id",
@@ -67,7 +72,8 @@ def standing_transfers(conn, today: dt.date) -> list[dict]:
     )
     by_key: dict[str, list[dict]] = {}
     for t in txs:
-        by_key.setdefault(_transfer_key(t), []).append(t)
+        if not moves.is_roundup(t):
+            by_key.setdefault(_transfer_key(t), []).append(t)
     out = []
     for key, items in by_key.items():
         months = {i["date"][:7] for i in items}
