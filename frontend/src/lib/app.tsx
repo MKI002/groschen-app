@@ -138,7 +138,11 @@ export function periodBounds(p: Period, today = new Date()): { start: string; en
   const upTo = (e: string) => (e < now ? e : now);
   if (p.preset === "month") return { start: isoDay(new Date(a.getFullYear(), a.getMonth(), 1)), end: upTo(isoDay(new Date(a.getFullYear(), a.getMonth() + 1, 0))) };
   if (p.preset === "year") return { start: `${a.getFullYear()}-01-01`, end: upTo(`${a.getFullYear()}-12-31`) };
-  if (p.preset === "last30") return { start: isoDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29)), end: now };
+  if (p.preset === "last30") {
+    // The day after this day last month, so there is always exactly one 1st (and one salary) in it.
+    const lastDay = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+    return { start: isoDay(new Date(today.getFullYear(), today.getMonth() - 1, Math.min(today.getDate(), lastDay) + 1)), end: now };
+  }
   if (p.preset === "last12") return { start: isoDay(new Date(today.getFullYear(), today.getMonth() - 11, 1)), end: now };
   if (p.preset === "all") return { start: "1900-01-01", end: now };
   return { start: `${today.getFullYear()}-01-01`, end: now };

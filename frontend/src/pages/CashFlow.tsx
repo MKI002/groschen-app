@@ -126,9 +126,10 @@ export default function CashFlow() {
               }
               detail={d.saved_to ? <SavedBar data={d.saved_to} onOpen={() => setSavedOpen(null)} /> : d.saved >= 0 ? t("cf.savedPos") : t("cf.savedNeg")}
               aside={
-                rate !== null && (
+                // A share of the income only means something when some of it was left over.
+                rate !== null && rate >= 0 && (
                   <span className="rate" title={t("cf.rate")}>
-                    <Ring value={rate} tone={rate < 0 ? "bad" : "accent"} label={pct(rate, 0)} size={58} />
+                    <Ring value={rate} tone="accent" label={pct(rate, 0)} size={58} />
                     <small>{t("cf.rate")}</small>
                   </span>
                 )

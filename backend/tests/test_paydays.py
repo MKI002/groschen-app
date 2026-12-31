@@ -1,5 +1,9 @@
+import datetime as dt
+
+import pytest
+
 from groschen import settings
-from groschen.analytics import cashflow, paydays
+from groschen.analytics import cashflow, common, paydays
 from groschen.bank import store
 
 EMPLOYER = "Muster GmbH"
@@ -76,3 +80,41 @@ def test_trend_steps_follow_the_period(conn):
     assert [(p["from"], p["to"]) for p in part["points"]] == [(1, 7), (8, 10)]
     assert cashflow.summary(conn, "2026-06-01", "2026-10-31")["trend"]["unit"] == "month"
     assert cashflow.summary(conn, "2022-01-01", "2026-10-31")["trend"]["unit"] == "month"  # data starts in June 2026
+
+
+def test_last_30_days_always_hold_one_salary(conn):
+    # Paid around the 26th, counted for the 1st of the next month, over a leap year and a normal one.
+    _setup(conn, salary_days=[f"{y}-{m:02d}-26" for y in (2027, 2028) for m in range(1, 13)])
+    moved = list(paydays.shifted(conn).values())
+    day = dt.date(2027, 3, 1)
+    while day <= dt.date(2028, 12, 31):
+        start, end, _ = common.resolve_range("last30", today=day)
+        assert end == day.isoformat()
+        assert 28 <= (day - dt.date.fromisoformat(start)).days + 1 <= 31, day
+        assert sum(start <= d <= end for d in moved) == 1, day
+        day += dt.timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    "today, start",
+    [
+        ("2026-12-31", "2026-12-01"),
+        ("2026-12-30", "2026-12-01"),
+        ("2027-01-01", "2026-12-02"),
+        ("2027-02-28", "2027-01-29"),
+        ("2028-02-29", "2028-01-30"),
+        ("2027-03-01", "2027-02-02"),
+        ("2027-03-28", "2027-03-01"),
+        ("2027-03-31", "2027-03-01"),
+        ("2028-03-29", "2028-03-01"),
+        ("2027-04-30", "2027-03-31"),
+    ],
+)
+def test_last_30_days_at_month_ends(today, start):
+    assert common.resolve_range("last30", today=dt.date.fromisoformat(today))[:2] == (start, today)
+
+
+def test_last_30_days_on_the_31st_have_income(conn):
+    _setup(conn)
+    start, end, _ = common.resolve_range("last30", today=dt.date(2026, 8, 31))
+    assert cashflow.summary(conn, start, end)["income_total"] == 2800.0  # July's late salary, not August's
