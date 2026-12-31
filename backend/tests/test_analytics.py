@@ -46,16 +46,16 @@ def test_stats_on_a_steady_series():
 def test_last_30_days_goes_by_even_weeks(loaded, conn):
     start, end, label = common.resolve_range("last30", today=dt.date(2026, 10, 3))
     assert (start, end, label) == ("2026-09-04", "2026-10-03", "Last 30 days")
-    # On the 30th of a 31-day month the last 30 days are exactly that month, shown by its own
-    # weeks; a day earlier they are the rolling weeks this test is about.
-    today = TODAY if common.resolve_range("last30", today=TODAY)[0][8:10] != "01" else TODAY - dt.timedelta(days=1)
+    # In the last days of a month they can start on its 1st, shown by its own weeks; four days
+    # earlier they are always the rolling weeks this test is about.
+    today = TODAY if common.resolve_range("last30", today=TODAY)[0][8:10] != "01" else TODAY - dt.timedelta(days=4)
     start, end, label = common.resolve_range("last30", today=today)
     summary = cashflow.summary(conn, start, end, label)
     trend = summary["trend"]
     assert trend["unit"] == "week"
     assert [(p["key"], p["end"]) for p in trend["points"]][0][0] == start and trend["points"][-1]["end"] == end
     days = [(dt.date.fromisoformat(p["end"]) - dt.date.fromisoformat(p["key"])).days + 1 for p in trend["points"]]
-    assert sum(days) == 30 and max(days) - min(days) <= 1
+    assert 28 <= sum(days) <= 31 and max(days) - min(days) <= 1
     assert sum(p["spending"] for p in trend["points"]) == pytest.approx(summary["spending_total"], abs=0.05)
     assert summary["months"] == 1 and summary["avg_spending"] == summary["spending_total"]
 

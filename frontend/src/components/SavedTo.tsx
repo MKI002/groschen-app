@@ -69,8 +69,11 @@ export function SavedBar({ data, onOpen }: { data: SavedTo; onOpen: () => void }
   const invested = groups.find((g) => g.key === "invested")?.amount ?? 0;
   const stays = groups.find((g) => g.key === "stays")?.amount ?? 0;
   // Every part the bar shows gets its words, so the line adds up to the big number.
-  const line =
-    pos.length > 1
+  // More spent than came in: nothing was saved, so there is no bar to split and no "of it invested".
+  const short = data.saved < 0;
+  const line = short
+    ? t("cf.savedNeg")
+    : pos.length > 1
       ? pos.map((p) => t(`sv.part.${p.key}` as Key, { amount: eur(p.amount) })).join(" · ")
       : invested > 0.5
         ? t("sv.tile.etf", { etf: eur(invested) })
@@ -79,7 +82,7 @@ export function SavedBar({ data, onOpen }: { data: SavedTo; onOpen: () => void }
           : t("sv.tile.where");
   return (
     <button type="button" className="svmini" onClick={onOpen} aria-label={t("sv.open")}>
-      {total > 0 && (
+      {!short && total > 0 && (
         <span className="svbar" aria-hidden="true">
           {pos.map((p, i) => (
             <span key={p.key} style={{ flexGrow: p.amount, background: groupColor[p.key], ["--i" as string]: i }} />
@@ -135,7 +138,7 @@ export function SavedToModal({ data, label, focus, onClose, onChanged }: {
       <p className="muted sv-intro">
         {t("sv.intro", { period: label, amount: eur(data.saved) })} {t("sv.how")}
       </p>
-      {total > 0 && (
+      {data.saved >= 0 && total > 0 && (
         <div className="svbar big" role="group" aria-label={t("sv.title")}>
           {pos.map((p, i) => (
             <button

@@ -56,7 +56,11 @@ def resolve_range(
         e = dt.date(y, 12, 31)
         return f"{y}-01-01", min(e, today).isoformat(), str(y)
     if preset == "last30":
-        return (today - dt.timedelta(days=29)).isoformat(), today.isoformat(), i18n.t("Last 30 days")
+        # From the day after this day last month (28 to 31 days), so it always holds exactly one 1st: that is
+        # the day a salary paid late the month before counts for. A flat 30 days has none on the 31st.
+        before = today.replace(day=1) - dt.timedelta(days=1)
+        s = before.replace(day=min(today.day, before.day)) + dt.timedelta(days=1)
+        return s.isoformat(), today.isoformat(), i18n.t("Last 30 days")
     if preset == "last12":
         s = (today.replace(day=1) - dt.timedelta(days=334)).replace(day=1)
         return s.isoformat(), today.isoformat(), i18n.t("Last 12 months")
